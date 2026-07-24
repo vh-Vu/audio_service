@@ -19,7 +19,7 @@ const SOCKET_PATH: &str = "/tmp/audio.sock";
 
 
 pub enum MailBox{
-    Business,
+    Business(business::GatewayReply),
     Client(ClientMessage),
 }
 
@@ -46,7 +46,6 @@ pub struct Gateway{
     sender: Sender<MailBox>,
     receiver: Receiver<MailBox>,
     business: Sender<business::MailBox> 
-    // sender_global_message: Sender<GlobalMessage>, 
 }
 impl From<UnixStream> for MailBox{
     fn from(stream: UnixStream) -> Self {
@@ -56,7 +55,6 @@ impl From<UnixStream> for MailBox{
 impl Gateway{
     pub fn new(sender: Sender<MailBox>, receiver: Receiver<MailBox>,
         business:Sender<business::MailBox>
-        // sender_global_message: Sender<GlobalMessage>
     ) -> Self{
         let mut clients_unix_stream = Vec::with_capacity(10);
         for _ in 0..CLIENT_LIMITS{
@@ -66,7 +64,6 @@ impl Gateway{
             next_request_id: 0, 
             pending_request: HashMap::new(),
             clients_unix_stream, sender,receiver,business
-            // sender_global_message 
         }
     }
 
@@ -87,13 +84,30 @@ impl Gateway{
                         ClientMessage::Disconnect(client_id) => self.handle_client_disconnect(client_id),
                     }
                 }
-                MailBox::Business => {},
+                MailBox::Business(res) => self.handle_business_replay(res),
             }
         }
     
         Ok(())
     }
 
+    fn handle_business_replay(&mut self, res: business::GatewayReply){
+        let req_id = res.request_id;
+        if let Some(pending_request) = self.pending_request.get(&req_id){
+            let client_id = pending_request.client;
+           let _client_request_id = pending_request.client_request_id;
+
+            let text = format!("{:#?}", res.response);
+        use std::io::Write;
+           self.clients_unix_stream[client_id]
+                .as_mut()
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        }
+
+        self.pending_request.remove(&req_id);
+    } 
     fn handle_client_request(&mut self, client_request: ClientRequest){
         let request = client_request.request;
         let pending_request: PendingRequest =  PendingRequest{
@@ -127,14 +141,12 @@ impl Gateway{
         self.clients_unix_stream[idx] = Some(write_half);
         spawn_client_listener(stream,idx,self.sender.clone());
     }
+
     fn handle_client_disconnect(&mut self, client_id: ClientId){
         self.clients_unix_stream[client_id] = None;
 
     }
-    // fn handle_message_from_listener(&self,command:AudioCommand, client_info: ClientInfo){
-    //     self.sender_global_message.send(GlobalMessage{client: Some(client_info),event: RuntimeEvent::GateWayEvent(command)}).ok();
-    //     println!("Đã gửi đi bussiness");
-    // }
+
 
 }
 
