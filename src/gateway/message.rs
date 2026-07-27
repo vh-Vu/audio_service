@@ -1,13 +1,13 @@
 
 use crate::business::business;
 use crate::{RequestId};
-use super::output;
+use crate::output;
 
 
 
 #[derive(Debug)]
 pub enum Request{
-    Output(output::Request),
+    Output(output::protocol::Request),
 }
 
 
@@ -25,6 +25,6 @@ impl GatewayRequest {
 
 impl  From <GatewayRequest> for business::MailBox{
     fn from(gw_request: GatewayRequest) -> Self {
-        business::MailBox::Gateway(gw_request)
+        business::MailBox::Request(gw_request)
     }
 }

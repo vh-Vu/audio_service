@@ -1,70 +1,77 @@
 
-use std::hash::Hash;
-use std::process::Output;
 // use std::io::{Read, Write};         
 use std::sync::mpsc::{Receiver, Sender};
 use std::os::fd::RawFd;    
-use crate::business::business::MailBox::Responce;
 use crate::gateway::message::{GatewayRequest,Request};
-use crate::gateway::output;
 use crate::gateway::gateway;
 use crate::RequestId;
-use crate::gateway::output::Request::GetListDevices;
-// use crate::worker::worker;
-use crate::worker::worker::{InitRequest, InitResponse};
+use crate::worker::worker::InitResponse;
 use crate::worker::worker;
-use crate::worker::worker::{DeviceInfo,IndexDevice};
+use crate::output::output::{DeviceInfo,IndexDevice};
 use colored::Colorize;
 use nix::unistd::{write};
-use serde_json::value; 
 use std::collections::HashMap;
+use crate::output;
 pub enum MailBox{
-    Gateway(GatewayRequest),
-    // WorkerRespone()//
-    Responce,
-    SystemEvent,
+    Request(GatewayRequest),
+    Reply,
+    Event(Event),
     InitResponse(InitResponse),
+}
+
+pub enum Event{
+    Output(output::runtime::Event)
 }
 
 pub struct Business{
     worker: Sender<worker::MailBox>,
     receiver: Receiver<MailBox>,
     gateway: Sender<gateway::MailBox>,
-    write_pipe: RawFd,
+    write_worker_pipe: RawFd,
     default_output_device: String,
-    out_devices: HashMap<IndexDevice,DeviceInfo>
+    output_devices: HashMap<IndexDevice,DeviceInfo>
 }
 
+pub enum InitRequest{
+    GetOutputDevicesList,
+    GetDefaultOutputDevice,
+}
+
+impl From<InitRequest> for worker::MailBox  {
+    fn from(req: InitRequest) -> Self {
+        worker::MailBox::InitRequest(req)
+    }
+}
 
 impl Business{
     pub fn new(
         worker: Sender<worker::MailBox>,
         receiver: Receiver<MailBox>,
         gateway: Sender<gateway::MailBox>,
-        write_pipe: RawFd,
+        write_worker_pipe: RawFd,
     ) -> Self{
         Self{
             worker,
             receiver,
             gateway,
-            write_pipe,
+            write_worker_pipe,
             default_output_device: String::new(),
-            out_devices: HashMap::new(),
+            output_devices: HashMap::new(),
         }
     }
 
 
     pub fn run(&mut self){
-        self.worker.send(worker::MailBox::InitRequest(InitRequest::GetDefaultOutputDevice));
-        write(self.write_pipe,&[1]).ok();
-        self.worker.send(worker::MailBox::InitRequest(InitRequest::GetOutputDevicesList));
-        write(self.write_pipe,&[1]).ok();
+        self.send_message_to_worker(InitRequest::GetDefaultOutputDevice);
+        self.send_message_to_worker(InitRequest::GetOutputDevicesList);
+
         println!("Đã gọi init");
 
         while let Ok(message) = self.receiver.recv(){
             match message {
-                MailBox::Gateway(gateway_request) => self.handle_gateway_message(gateway_request),
+                MailBox::Request(gateway_request) => self.handle_gateway_message(gateway_request),
                 MailBox::InitResponse(response ) => self.handle_init_response(response),
+                MailBox::Event(event) => self.handle_event(event),
                 _ => {},
             }
         }
@@ -80,10 +87,10 @@ impl Business{
 
     fn handle_init_response(&mut self, responce: InitResponse){
         match responce {
-            InitResponse::DefaultOutputName(default_ouput_name) =>  self.default_output_device = default_ouput_name, //self.change_output_device(default_ouput_name),
+            InitResponse::DefaultOutputName(default_ouput_name) =>  self.default_output_device = default_ouput_name,
             InitResponse::ListOutputDevices(list) => {
                 for device in list{
-                    self.out_devices.insert(device.index, device);
+                    self.output_devices.insert(device.index, device);
                 }
             },
         }
@@ -93,22 +100,50 @@ impl Business{
         println!("{} {}","OUTPUT".cyan(),default_ouput_name);
     }
 
-    fn handle_output_request(&mut self,request_id: RequestId, request: output::Request){
+    fn handle_event(&mut self, event: Event){
+        match event{
+            Event::Output(output_event) => self.handle_output_event(output_event),
+        }
+    }
+
+
+    fn handle_output_event(&mut self, output_event: output::runtime::Event){
+        type Event = output::runtime::Event;
+        match output_event{
+            Event::REMOVED(index) => {
+                self.output_devices.remove(&index);
+
+            },
+            Event::DEFAULT_CHANGED(name) => {
+                let same = name == self.default_output_device;
+                if !same{
+                    self.default_output_device = name;
+                    // self.send_message_to_gateway(request_id, response);
+                }
+            },
+
+            _ => {},
+        }
+    }
+
+    fn handle_output_request(&mut self,request_id: RequestId, request: output::protocol::Request){
+        type Request = output::protocol::Request;
         match request {
-            output::Request::GetListDevices => {
+            Request::GetListDevices => {
                 let list = 
                     
-                    self.out_devices.values()
+                    self.output_devices.values()
                     
                     .map(|device|{
                         let base = device.base.0 as f32;
                         let avg_vol = device.volume.avg().0 as f32;
                         OutputDeviceInfomation{
                             index: device.index,
-                            name: device.alias.clone(),
-                            volume: avg_vol/base,
                             mute: device.mute,
-                            default:  self.default_output_device == device.name
+                            volume: avg_vol/base,
+                            default:  self.default_output_device == device.name,
+                            name_length: device.alias.len(),
+                            name: device.alias.clone(),
                         }
                     })
                     
@@ -122,16 +157,25 @@ impl Business{
     fn send_message_to_gateway(&self,  request_id: RequestId, response: Response){
         self.gateway.send( gateway::MailBox::Business(GatewayReply{request_id,response})).ok();
     }
+
+    fn send_message_to_worker <T> (&self, req: T)
+    where T: Into<worker::MailBox>,
+    {
+        self.worker.send(req.into()).ok();
+        write(self.write_worker_pipe,&[1]).ok();
+
+    }
 }
 
 
 #[derive(Debug)]
 pub struct OutputDeviceInfomation{
-    pub index: IndexDevice,
-    pub name: String,
-    pub volume: f32,
-    pub mute: bool,
-    pub default: bool,
+    index: IndexDevice,
+    mute: bool,
+    volume: f32,
+    default: bool,
+    name_length: usize,
+    name: String, 
 }
 
 

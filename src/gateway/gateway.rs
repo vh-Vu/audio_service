@@ -5,15 +5,13 @@ use std::io::{Read, Write};
 use std::sync::mpsc::{self, Receiver, Sender};      
 use std::thread;
 use crate::RequestId;
-use crate::gateway::gateway::ClientMessage::Disconnect;
 use crate::gateway::message::GatewayRequest;
 use super::message::Request;
-use super::output;
+use crate::output;
 use crate::business::business;
-// use crate::AudioCommand;
-
+use crate::output::protocol::*;
 const CLIENT_LIMITS: usize = 10;
-const SOCKET_PATH: &str = "/tmp/audio.sock";
+const SOCKET_PATH: &str = "/tmp/simple_audio_service.sock";
 
 
 
@@ -183,13 +181,12 @@ impl From<ClientRequest> for MailBox{
 
 
 fn parse_request(reading_stream: &mut UnixStream, buf: &mut[u8;1024]) -> Option<(ClientRequestId,Request)>{
-
     match reading_stream.read_exact(&mut buf[..9]) {
         Ok(()) => {
             let type_request = buf[0];
             let client_request_id = u64::from_be_bytes(buf[1..9].try_into().unwrap());
             let request = match type_request {
-                output::GET_LIST_DEVICES => Request::Output(output::Request::GetListDevices),
+                GET_OUTPUTS => Request::Output(output::protocol::Request::GetListDevices),
                 _ => {
                     return None
                 },

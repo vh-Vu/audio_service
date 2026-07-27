@@ -1,10 +1,11 @@
 use std::ffi::os_str::Display;
+use std::process::Output;
 use std::rc::Rc;
 use std::cell::{Ref,RefCell};
 use std::sync::mpsc::{Receiver, Sender};
 use std::os::fd::RawFd;
 use std::os::fd::AsRawFd;
-use libpulse_binding::volume::{ChannelVolumes, Volume, VolumeDB};
+use libpulse_binding::mainloop::signal::Event;
 use nix::unistd::read; 
 use libpulse_binding::mainloop::standard::{Mainloop as StandardMainloop, IterateResult};
 use libpulse_binding::mainloop::api::Mainloop;
@@ -14,21 +15,19 @@ use libpulse_binding::context::introspect::{ServerInfo, SinkInfo};
 use libpulse_binding::callbacks::ListResult;
 use libpulse_binding::operation::State;
 use colored::Colorize;
-use crate::business::business;
+use crate::business::business::{self, InitRequest};
 use crate::RequestId;
-
+use crate::watcher::event::{self, OutputEvent};
+use crate::watcher::watcher::WatcherEvent;
+use crate::output::output::{Changed, DeviceInfo, IndexDevice};
 pub enum MailBox{
     // Business(),/
     // Watcher(),//
     InitRequest(InitRequest),
-    WatcherEvent,
+    WatcherEvent(WatcherEvent),
     BusinessRequest,
 }
 
-pub enum InitRequest{
-    GetOutputDevicesList,
-    GetDefaultOutputDevice,
-}
 
 pub enum InitResponse{
     DefaultOutputName(String),
@@ -134,6 +133,7 @@ impl RealWorker{
         if let Ok(request) = self.receiver.recv(){
             match request {
                 MailBox::InitRequest(init_request) => self.handle_init_request(init_request),
+                MailBox::WatcherEvent(watcher_event) => self.handle_watcher_event(watcher_event),
                 _ => {},
             }
         }
@@ -154,8 +154,33 @@ impl RealWorker{
         }
     }
 
+    fn handle_watcher_event(&self, watcher_event: WatcherEvent){  
+        match watcher_event {
+            WatcherEvent::Output(event) => self.handle_output_event(event),
+        }
+    }
 
-
+    fn handle_output_event(&self, event: OutputEvent){
+        let sender = self.business.clone();
+        type Event = crate::output::runtime::Event;
+        match event {
+            OutputEvent::Added(index_device) => {
+                self.get_output_device_by_index(index_device,move|device_info|{
+                    RealWorker::send_message_to_business(&sender, Event::ADDED(device_info));
+                });
+            },
+            OutputEvent::DefaultChanged => {
+                self.get_default_output_device(move|name| {
+                    RealWorker::send_message_to_business(&sender,Event::DEFAULT_CHANGED(name));
+                });
+            },
+            OutputEvent::Changed(index_device) => {
+                 self.get_output_device_by_index(index_device,move|device_info: DeviceInfo|{
+                    RealWorker::send_message_to_business(&sender, Event::VOLUME_CHANGED(Changed::from(device_info)));
+                });
+            },
+        }
+    }
 
     fn get_default_output_device<F>(&self, callback: F)
     where F: Fn(String) + 'static,
@@ -189,7 +214,16 @@ impl RealWorker{
         self.keep_sinks_operation_callback_alive.borrow_mut().push(op);
     }
     
-
+    fn get_output_device_by_index<F>(&self, index: IndexDevice, callback: F)
+    where F: Fn(DeviceInfo) + 'static
+    {
+        let op = self.context.borrow_mut().introspect().get_sink_info_by_index(index,move |sink|{
+            if let ListResult::Item(item) = sink{
+                callback(item.into());
+            }
+        });
+        self.keep_sinks_operation_callback_alive.borrow_mut().push(op);
+    }
 
     fn send_message_to_business<T>(sender: &Rc<RefCell<Sender<business::MailBox>>>, message: T)
     where T: Into<business::MailBox>
@@ -199,33 +233,5 @@ impl RealWorker{
 }
 
 
-pub type IndexDevice = u32;
-pub struct DeviceInfo{
-    pub name: String,
-    pub index: IndexDevice,
-    pub alias: String,
-    pub mute: bool,
-    pub volume: ChannelVolumes,
-    pub base: Volume,
-}
 
-use libpulse_binding::context::introspect;
-impl<'a> From<&'a introspect::SinkInfo<'a>> for DeviceInfo {
-    fn from(sink_info: &'a introspect::SinkInfo<'a>) -> Self {
-        DeviceInfo { 
-            name: sink_info.name.as_ref().map(|cow| cow.to_string()).unwrap_or("".to_string()),
-            index: sink_info.index,
-            alias: sink_info.description.as_ref().map(|cow| cow.to_string()).unwrap_or("".to_string()),
-            mute: sink_info.mute,
-            volume: sink_info.volume,
-            base: sink_info.base_volume,
-        }
-    }
-}
 
-use std::fmt;
-impl fmt::Display for DeviceInfo {
-     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "Device {}\nName {}\nVolume:\n",self.index,self.alias)
-    }
-}

@@ -2,10 +2,12 @@
 mod gateway;
 mod business;
 mod worker;
-
+mod watcher;
+mod output;
 use std::thread;
 use std::sync::mpsc::channel;
 use std::os::fd::RawFd;
+use crate::watcher::watcher::Watcher;
 use crate::{gateway::gateway::*, worker::worker::Worker};
 use crate::business::business::*;
 use nix::unistd::{pipe}; 
@@ -29,6 +31,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     thread::spawn(move|| {
         let mut worker = Worker::new(rx_worker, read_pipe, tx_bus_clone);
         worker.run();
+    });
+    let tx_worker_clone = tx_worker.clone();
+    thread::spawn(move|| {
+        let mut watcher = Watcher::new(tx_bus, tx_worker_clone, write_pipe);
+        watcher.run();
     });
     let mut business = Business::new(tx_worker,rx_bus, tx_gw,write_pipe);
     business.run();
