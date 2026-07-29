@@ -4,6 +4,7 @@ mod business;
 mod worker;
 mod watcher;
 mod output;
+mod protocol;
 use std::thread;
 use std::sync::mpsc::channel;
 use std::os::fd::RawFd;

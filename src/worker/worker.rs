@@ -16,7 +16,7 @@ use libpulse_binding::callbacks::ListResult;
 use libpulse_binding::operation::State;
 use colored::Colorize;
 use crate::business::business::{self, InitRequest};
-use crate::RequestId;
+use crate::{RequestId, output};
 use crate::watcher::event::{self, OutputEvent};
 use crate::watcher::watcher::WatcherEvent;
 use crate::output::output::{Changed, DeviceInfo, IndexDevice};
@@ -25,9 +25,33 @@ pub enum MailBox{
     // Watcher(),//
     InitRequest(InitRequest),
     WatcherEvent(WatcherEvent),
-    BusinessRequest,
+    Business(BusinessRequest),
 }
 
+pub struct BusinessRequest{
+    pub request_id: RequestId,
+    pub request: Request,
+}
+
+
+impl From<BusinessRequest> for MailBox{
+    fn from(req: BusinessRequest) -> Self {
+        MailBox::Business(req)
+    }
+}
+
+pub enum Request {
+    Output(output::runtime::Request)
+}
+
+
+// impl From<Request> for MailBox {
+//     fn from(request: Request) -> Self {
+//         MailBox::Business(
+//             Request::Output()
+//         )
+//     }
+// }
 
 pub enum InitResponse{
     DefaultOutputName(String),
@@ -81,7 +105,6 @@ impl Worker{
             Box::new(move |_io_ref,fd,_| {
                 let mut buf = [0u8; 1];
                 let _ = read(fd, &mut buf);
-                println!("{} HREAD","[INFO]".cyan());
 
                 real_worker.handle_pipe_event();
             })
@@ -134,8 +157,29 @@ impl RealWorker{
             match request {
                 MailBox::InitRequest(init_request) => self.handle_init_request(init_request),
                 MailBox::WatcherEvent(watcher_event) => self.handle_watcher_event(watcher_event),
+                MailBox::Business(req) => self.handle_request(req),
                 _ => {},
             }
+        }
+    }
+
+    fn handle_request(&self, req: BusinessRequest){
+        let request = req.request;
+        match request {
+            Request::Output(output_req) => self.handle_output_request(req.request_id,output_req),
+        }
+        // match req {
+            
+        // }
+    } 
+
+
+
+
+    fn handle_output_request(&self, req_id: RequestId, output_req: output::runtime::Request){
+        match output_req {
+            output::runtime::Request::SET_DEFAULT(name) => {},
+            _ => {},
         }
     }
 
@@ -176,7 +220,7 @@ impl RealWorker{
             },
             OutputEvent::Changed(index_device) => {
                  self.get_output_device_by_index(index_device,move|device_info: DeviceInfo|{
-                    RealWorker::send_message_to_business(&sender, Event::VOLUME_CHANGED(Changed::from(device_info)));
+                    RealWorker::send_message_to_business(&sender, Event::OUTPUT_CHANGED(device_info));
                 });
             },
         }
@@ -213,6 +257,8 @@ impl RealWorker{
         });
         self.keep_sinks_operation_callback_alive.borrow_mut().push(op);
     }
+
+    //set_default_sink
     
     fn get_output_device_by_index<F>(&self, index: IndexDevice, callback: F)
     where F: Fn(DeviceInfo) + 'static

@@ -69,7 +69,7 @@ impl Watcher {
     // sua sau
     fn send_message_to_worker(sender: Sender<worker::MailBox>,write_worker_pipe:RawFd, message: OutputEvent){
         sender.send(message.into()).ok();
-        write(write_worker_pipe,&[1]);
+        write(write_worker_pipe,&[1]).ok();
     }
     
 }

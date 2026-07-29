@@ -2,8 +2,9 @@
 // use std::io::{Read, Write};         
 use std::sync::mpsc::{Receiver, Sender};
 use std::os::fd::RawFd;    
+use crate::business::business::Response::Error;
 use crate::gateway::message::{GatewayRequest,Request};
-use crate::gateway::gateway;
+use crate::gateway::gateway::{self, BusinessMessage, EventMessage};
 use crate::RequestId;
 use crate::worker::worker::InitResponse;
 use crate::worker::worker;
@@ -62,10 +63,9 @@ impl Business{
 
 
     pub fn run(&mut self){
+        // Init
         self.send_message_to_worker(InitRequest::GetDefaultOutputDevice);
         self.send_message_to_worker(InitRequest::GetOutputDevicesList);
-
-        println!("Đã gọi init");
 
         while let Ok(message) = self.receiver.recv(){
             match message {
@@ -113,16 +113,48 @@ impl Business{
             Event::REMOVED(index) => {
                 self.output_devices.remove(&index);
 
+                self.gateway.send(output::protocol::Event::REMOVED(index).into());
             },
             Event::DEFAULT_CHANGED(name) => {
-                let same = name == self.default_output_device;
-                if !same{
+                let changed = name != self.default_output_device;
+                if changed{
                     self.default_output_device = name;
-                    // self.send_message_to_gateway(request_id, response);
+                    let index_default_device = self.output_devices.values()
+                        .find(|device|device.name == self.default_output_device)
+                        .unwrap().index;
+                    self.gateway.send(output::protocol::Event::DEFAULT_CHANGED(index_default_device).into());
                 }
             },
+            Event::OUTPUT_CHANGED(device_info) => {
+                let index = device_info.index;
+                let device = self.output_devices.get(&index).unwrap();
+                let mute_change = device.mute != device_info.mute;
+                let vol_change = {
+                    let channels = device_info.volume.len() as usize;
+                    let vol_per_channel = device_info.volume.get();
+                    let vol_per_channel_s = device.volume.get();
+                    let mut decision = false;
+                    for i in 0..channels{
+                        if vol_per_channel[i].0 != vol_per_channel_s[i].0{
+                            decision =  true;
+                            break;
+                        }
+                    }
+                    decision
+                };
+                if vol_change || mute_change{
+                    let device_i = output::protocol::DeviceInfo::from(&device_info);
+                    self.output_devices.insert(index, device_info);
+                    self.gateway.send(output::protocol::Event::UPDATED(device_i).into());
 
-            _ => {},
+                }    
+            },
+            Event::ADDED(device_info) => {
+                let index = device_info.index;
+                let broadcast_device =  output::protocol::DeviceInfo::from(&device_info);
+                self.output_devices.insert(index, device_info);
+                self.gateway.send(output::protocol::Event::ADDED(broadcast_device).into()).ok();
+            }
         }
     }
 
@@ -137,25 +169,44 @@ impl Business{
                     .map(|device|{
                         let base = device.base.0 as f32;
                         let avg_vol = device.volume.avg().0 as f32;
-                        OutputDeviceInfomation{
+                        crate::output::protocol::DeviceInfo{
                             index: device.index,
                             mute: device.mute,
                             volume: avg_vol/base,
                             default:  self.default_output_device == device.name,
-                            name_length: device.alias.len(),
                             name: device.alias.clone(),
                         }
                     })
-                    
-                    .collect::<Vec<OutputDeviceInfomation>>();
-                self.send_message_to_gateway(request_id, Response::GetOutputDevicesList(list));
-            }
+                    .collect::<Vec<crate::output::protocol::DeviceInfo>>();
+
+                self.send_message_to_gateway(Reply{request_id,response: Response::GetOutputDevicesList(list)});
+
+            },
+            Request::SetDefault(index) => {
+                if let Some(device) =  self.output_devices.get(&index){
+                    let name = device.name.clone();
+                    if name == self.default_output_device{
+                        self.send_message_to_gateway(Reply{request_id,response: Response::OK});
+                        return
+                    }
+                    self.send_message_to_worker(
+                        worker::BusinessRequest{ 
+                            request_id,
+                            request:  output::runtime::Request::SET_DEFAULT(name).into()}
+                    );
+                    // if 
+                }else{
+                    self.send_message_to_gateway(Reply{request_id, response: Response::Error("Device doesn’t exist".to_string())})
+                }
+            },
             _ => {}
-        }
+        };
     } 
 
-    fn send_message_to_gateway(&self,  request_id: RequestId, response: Response){
-        self.gateway.send( gateway::MailBox::Business(GatewayReply{request_id,response})).ok();
+
+    fn send_message_to_gateway<T>(&self, message: T) 
+        where T: Into<gateway::MailBox>,{
+        self.gateway.send(message.into()).ok();    
     }
 
     fn send_message_to_worker <T> (&self, req: T)
@@ -168,23 +219,22 @@ impl Business{
 }
 
 
-#[derive(Debug)]
-pub struct OutputDeviceInfomation{
-    index: IndexDevice,
-    mute: bool,
-    volume: f32,
-    default: bool,
-    name_length: usize,
-    name: String, 
-}
 
 
-pub struct GatewayReply{
+pub struct Reply{
     pub request_id: RequestId,
     pub response: Response,
 }
 
 #[derive(Debug)]
 pub enum Response {
-    GetOutputDevicesList(Vec<OutputDeviceInfomation>)
+    GetOutputDevicesList(Vec<crate::output::protocol::DeviceInfo>),
+    OK,
+    Error(String),
+}
+
+impl From<Reply> for gateway::MailBox{
+    fn from(reply: Reply) -> Self {
+        gateway::MailBox::Business(BusinessMessage::Reply(reply))
+    }
 }

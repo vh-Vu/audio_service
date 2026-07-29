@@ -2,23 +2,46 @@ use std::collections::HashMap;
 use std::fs;
 use std::os::unix::net::{UnixListener, UnixStream}; 
 use std::io::{Read, Write};         
+use std::process::Output;
 use std::sync::mpsc::{self, Receiver, Sender};      
 use std::thread;
 use crate::RequestId;
 use crate::gateway::message::GatewayRequest;
 use super::message::Request;
-use crate::output;
-use crate::business::business;
+use crate::output::{self, protocol};
+use crate::business::business::{self, Reply,Response};
 use crate::output::protocol::*;
+use crate::protocol::opcode;
+use crate::protocol::encode::Encode;
 const CLIENT_LIMITS: usize = 10;
 const SOCKET_PATH: &str = "/tmp/simple_audio_service.sock";
-
+// use std::io::Write;
 
 
 
 pub enum MailBox{
-    Business(business::GatewayReply),
+    Business(BusinessMessage),
     Client(ClientMessage),
+}
+
+pub enum BusinessMessage{
+    Reply(Reply),
+    Event(EventMessage)
+}
+
+pub enum EventMessage{
+    OUTPUT(output::protocol::Event)
+}
+
+impl Encode for EventMessage{
+    fn encode(&self,buf:&mut Vec<u8>) {
+        // self.0(buf);
+        match self {
+            EventMessage::OUTPUT(event) => {
+                event.encode(buf);
+            }
+        }
+    }
 }
 
 type ClientId = usize;
@@ -43,7 +66,8 @@ pub struct Gateway{
     clients_unix_stream:  Vec<Option<UnixStream>>,
     sender: Sender<MailBox>,
     receiver: Receiver<MailBox>,
-    business: Sender<business::MailBox> 
+    business: Sender<business::MailBox>,
+    buffer: Vec<u8> 
 }
 impl From<UnixStream> for MailBox{
     fn from(stream: UnixStream) -> Self {
@@ -61,7 +85,8 @@ impl Gateway{
         Self {
             next_request_id: 0, 
             pending_request: HashMap::new(),
-            clients_unix_stream, sender,receiver,business
+            clients_unix_stream, sender,receiver,business,
+            buffer: Vec::with_capacity(1024),
         }
     }
 
@@ -82,30 +107,66 @@ impl Gateway{
                         ClientMessage::Disconnect(client_id) => self.handle_client_disconnect(client_id),
                     }
                 }
-                MailBox::Business(res) => self.handle_business_replay(res),
+                MailBox::Business(message) => self.handle_business_message(message),
             }
         }
     
         Ok(())
     }
 
-    fn handle_business_replay(&mut self, res: business::GatewayReply){
-        let req_id = res.request_id;
-        if let Some(pending_request) = self.pending_request.get(&req_id){
-            let client_id = pending_request.client;
-           let _client_request_id = pending_request.client_request_id;
+    fn handle_business_message(&mut self, message: BusinessMessage){
 
-            let text = format!("{:#?}", res.response);
-        use std::io::Write;
-           self.clients_unix_stream[client_id]
-                .as_mut()
-                .unwrap()
-                .write_all(text.as_bytes())
-                .unwrap();
+        match message{
+            BusinessMessage::Event(event) => self.broadcast(event),
+            BusinessMessage::Reply(reply) => self.handle_reply(reply),
         }
 
+    }
+
+    fn handle_reply(&mut self, reply: Reply){
+        let req_id = reply.request_id;
+        let response = reply.response;
+        if let Some(pending_request) = self.pending_request.get(&req_id){
+            let client_id = pending_request.client;
+            let client_request_id_slice = pending_request.client_request_id.to_be_bytes();
+
+            match response {
+                Response::OK => {
+                    self.buffer.push(opcode::OK);
+                    self.buffer.extend_from_slice(&client_request_id_slice);
+                }
+                Response::Error(err) => {
+                    self.buffer.push(opcode::ERROR);
+                    self.buffer.extend_from_slice(&client_request_id_slice);
+                    self.buffer.extend_from_slice(&err.into_bytes());
+                }
+                Response::GetOutputDevicesList(list_outputs) =>{
+                    self.buffer.push(opcode::LIST_OUTPUTS);
+                    self.buffer.extend_from_slice(&client_request_id_slice);
+                    for device_info in list_outputs{
+                        device_info.encode(&mut self.buffer);
+                    }
+                }
+            }
+            self.clients_unix_stream[client_id]
+            .as_mut().unwrap()
+            .write_all(&self.buffer).unwrap();
+            self.buffer.clear();
+        }
         self.pending_request.remove(&req_id);
-    } 
+    }
+
+    fn broadcast(&mut self, event: EventMessage){
+
+
+        event.encode(&mut self.buffer);
+        for client in self.clients_unix_stream.iter_mut(){
+            if let Some(stream) = client{
+                stream.write_all(&self.buffer).unwrap();
+            }
+        }
+        self.buffer.clear();
+    }
     fn handle_client_request(&mut self, client_request: ClientRequest){
         let request = client_request.request;
         let pending_request: PendingRequest =  PendingRequest{

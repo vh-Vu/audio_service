@@ -58,8 +58,8 @@ This is a structure for a request
 | Feild       | Type   | Description |
 | ----------- | ------ | ----------- |
 | index       | u32    | |
-| mute        | bool   | |
 | volume      | f32    | 0.00 ~ 1.00 |
+| mute        | bool   | |
 | default     | bool   | |
-| name_length | u16    | Length of the name field|
+| name_length | u64    | Length of the name field|
 | name        | String | Name device (not real name) that human can read|
