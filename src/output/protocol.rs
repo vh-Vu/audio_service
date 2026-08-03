@@ -1,5 +1,4 @@
 use super::output::IndexDevice;
-use crate::business;
 use crate::protocol::encode::Encode;
 use crate::protocol::decode::Decode;
 use crate::protocol::opcode;
@@ -7,11 +6,12 @@ use crate::gateway::gateway::{self, BusinessMessage, EventMessage};
 #[derive(Debug)]
 
 pub enum Request{
-    SetVolume(u32,u8),
-    SetMute(u32),
-    SetUnMute(u32),
-    SetDefault(u32),
+    SetVolume(IndexDevice,f32),
+    SetMute(IndexDevice),
+    SetUnMute(IndexDevice),
+    SetDefault(IndexDevice),
     GetListDevices,
+    GetDefaultIndex,
 }
 
 #[derive(Debug,PartialEq)]
@@ -86,7 +86,6 @@ pub struct DeviceInfo{
     pub index: IndexDevice,
     pub volume: f32,
     pub mute: bool,
-    pub default: bool,
     pub name: String, 
 }
 
@@ -95,8 +94,7 @@ impl Encode for DeviceInfo {
         buf.extend_from_slice(&self.index.to_be_bytes());
         buf.extend_from_slice(&self.volume.to_be_bytes());
         buf.push(self.mute as u8);
-        buf.push(self.default as u8);
-        buf.extend_from_slice(&(self.name.len() as u64).to_be_bytes());
+        buf.extend_from_slice(&(self.name.len() as u16).to_be_bytes());
         buf.extend_from_slice(self.name.as_bytes());
     }
 }
@@ -106,34 +104,18 @@ impl Decode for DeviceInfo{
         let index = u32::from_be_bytes(buf[offset+1..offset+5].try_into().unwrap());
         let volume = f32::from_be_bytes(buf[offset+5..offset+9].try_into().unwrap());
         let mute = buf[offset+9] != 0;
-        let default = buf[offset+10] != 0;
+        let len = u64::from_be_bytes(buf[offset+11..offset+13].try_into().unwrap()) as usize;
 
-        let len = u64::from_be_bytes(buf[offset+11..offset+19].try_into().unwrap()) as usize;
-
-        let name = String::from_utf8(buf[offset+19..offset+19 + len].to_vec()).unwrap();
+        let name = String::from_utf8(buf[offset+13..offset+13 + len].to_vec()).unwrap();
         DeviceInfo {
             index,
             volume,
             mute,
-            default,
             name,
         }
     }
 }
 
-// impl From<super::output::DeviceInfo> for DeviceInfo{
-//     fn from(device: (super::output::DeviceInfo)) -> Self {
-//          let base = device.base.0 as f32;
-//         let avg_vol = device.volume.avg().0 as f32;
-//         crate::output::protocol::DeviceInfo{
-//             index: device.index,
-//             mute: device.mute,
-//             volume: avg_vol/base,
-//             default: false,
-//             name: device.alias.clone(),
-//         }
-//     }
-// }
 
 impl DeviceInfo {
     pub fn from(device: &super::output::DeviceInfo) -> Self{
@@ -143,7 +125,6 @@ impl DeviceInfo {
             index: device.index,
             mute: device.mute,
             volume: avg_vol/base,
-            default: false,
             name: device.alias.clone(),
         }
     }
@@ -159,7 +140,6 @@ mod tests {
             index: 66,
             volume: 0.35,
             mute: false,
-            default: true,
             name: "MOONDROP Dawn Pro".into(),
         };
  

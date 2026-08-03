@@ -1,21 +1,19 @@
 
-// use std::io::{Read, Write};         
 use std::sync::mpsc::{Receiver, Sender};
 use std::os::fd::RawFd;    
-use crate::business::business::Response::Error;
 use crate::gateway::message::{GatewayRequest,Request};
-use crate::gateway::gateway::{self, BusinessMessage, EventMessage};
+use crate::gateway::gateway::{self, BusinessMessage};
 use crate::RequestId;
 use crate::worker::worker::InitResponse;
 use crate::worker::worker;
 use crate::output::output::{DeviceInfo,IndexDevice};
-use colored::Colorize;
 use nix::unistd::{write};
 use std::collections::HashMap;
 use crate::output;
+use libpulse_sys::volume::pa_cvolume;
 pub enum MailBox{
     Request(GatewayRequest),
-    Reply,
+    Reply(worker::Reply),
     Event(Event),
     InitResponse(InitResponse),
 }
@@ -30,7 +28,8 @@ pub struct Business{
     gateway: Sender<gateway::MailBox>,
     write_worker_pipe: RawFd,
     default_output_device: String,
-    output_devices: HashMap<IndexDevice,DeviceInfo>
+    output_devices: HashMap<IndexDevice,DeviceInfo>,
+    default_output_device_index: IndexDevice,
 }
 
 pub enum InitRequest{
@@ -58,6 +57,7 @@ impl Business{
             write_worker_pipe,
             default_output_device: String::new(),
             output_devices: HashMap::new(),
+            default_output_device_index: 0,
         }
     }
 
@@ -72,12 +72,15 @@ impl Business{
                 MailBox::Request(gateway_request) => self.handle_gateway_message(gateway_request),
                 MailBox::InitResponse(response ) => self.handle_init_response(response),
                 MailBox::Event(event) => self.handle_event(event),
-                _ => {},
+                MailBox::Reply(reply) => self.handle_output_reply(reply),
             }
         }
     }
 
-
+    fn handle_output_reply(&self, output_reply: worker::Reply){
+        let accept = output_reply.appcept;
+        self.send_message_to_gateway(Reply{request_id: output_reply.request_id, response: if accept {Response::OK} else {Response::Error("Unknow Error".to_string())}});
+    }
     fn handle_gateway_message(&mut self, gateway_request: GatewayRequest){
         let (request_id,gw_request) = (gateway_request.request_id,gateway_request.request);
         match gw_request {
@@ -90,15 +93,15 @@ impl Business{
             InitResponse::DefaultOutputName(default_ouput_name) =>  self.default_output_device = default_ouput_name,
             InitResponse::ListOutputDevices(list) => {
                 for device in list{
+                    if device.name == self.default_output_device {
+                        self.default_output_device_index = device.index;
+                    }
                     self.output_devices.insert(device.index, device);
                 }
             },
         }
     }
 
-    fn change_output_device(&mut self, default_ouput_name: String){
-        println!("{} {}","OUTPUT".cyan(),default_ouput_name);
-    }
 
     fn handle_event(&mut self, event: Event){
         match event{
@@ -113,7 +116,8 @@ impl Business{
             Event::REMOVED(index) => {
                 self.output_devices.remove(&index);
 
-                self.gateway.send(output::protocol::Event::REMOVED(index).into());
+                self.send_message_to_gateway(output::protocol::Event::REMOVED(index));
+
             },
             Event::DEFAULT_CHANGED(name) => {
                 let changed = name != self.default_output_device;
@@ -122,7 +126,8 @@ impl Business{
                     let index_default_device = self.output_devices.values()
                         .find(|device|device.name == self.default_output_device)
                         .unwrap().index;
-                    self.gateway.send(output::protocol::Event::DEFAULT_CHANGED(index_default_device).into());
+                    self.default_output_device_index = index_default_device;
+                    self.send_message_to_gateway(output::protocol::Event::DEFAULT_CHANGED(index_default_device));
                 }
             },
             Event::OUTPUT_CHANGED(device_info) => {
@@ -143,8 +148,9 @@ impl Business{
                     decision
                 };
                 if vol_change || mute_change{
-                    let device_i = output::protocol::DeviceInfo::from(&device_info);
+                    let mut device_i = output::protocol::DeviceInfo::from(&device_info);
                     self.output_devices.insert(index, device_info);
+                    // self.send_message_to_gateway(output::protocol::Event::DEFAULT_CHANGED(index_default_device));
                     self.gateway.send(output::protocol::Event::UPDATED(device_i).into());
 
                 }    
@@ -157,6 +163,7 @@ impl Business{
             }
         }
     }
+
 
     fn handle_output_request(&mut self,request_id: RequestId, request: output::protocol::Request){
         type Request = output::protocol::Request;
@@ -173,7 +180,6 @@ impl Business{
                             index: device.index,
                             mute: device.mute,
                             volume: avg_vol/base,
-                            default:  self.default_output_device == device.name,
                             name: device.alias.clone(),
                         }
                     })
@@ -198,6 +204,76 @@ impl Business{
                 }else{
                     self.send_message_to_gateway(Reply{request_id, response: Response::Error("Device doesn’t exist".to_string())})
                 }
+            },
+            Request::SetMute(index) =>{
+                if let Some(device) =  self.output_devices.get(&index){
+                    if device.mute{
+                        self.send_message_to_gateway(Reply{request_id,response: Response::OK});
+                    }
+                    self.send_message_to_worker(
+                        worker::BusinessRequest{ 
+                            request_id,
+                            request:  output::runtime::Request::SET_MUTE(index).into()}
+                    );
+                }
+                else{
+                    self.send_message_to_gateway(Reply{request_id, response: Response::Error("Device doesn’t exist".to_string())})
+                }
+                
+            },
+            Request::SetUnMute(index) =>{
+                if let Some(device) =  self.output_devices.get(&index){
+                    if !device.mute{
+                        self.send_message_to_gateway(Reply{request_id,response: Response::OK});
+                    }
+                    self.send_message_to_worker(
+                        worker::BusinessRequest{ 
+                            request_id,
+                            request:  output::runtime::Request::SetUnmute(index).into()}
+                    );
+                }
+                else{
+                    self.send_message_to_gateway(Reply{request_id, response: Response::Error("Device doesn’t exist".to_string())})
+                }
+                
+            },
+
+            Request::SetVolume(index,vol ) =>{
+                if let Some(device) =  self.output_devices.get(&index){
+                    let base = device.base.0 as f32;
+                    let len = device.volume.len() as usize;
+                    let mut pa_volume = pa_cvolume{
+                        channels: device.volume.len(),
+                        values: [0; libpulse_sys::sample::PA_CHANNELS_MAX as usize],
+                    };
+                        
+                    let vol_channel = device.volume.get();
+                    let mut vol_change = false;
+                    for channel in 0.. len{
+                        let val_vol = (vol*base) as u32;
+                        pa_volume.values[channel] = val_vol;
+                        if val_vol != vol_channel[channel].0{
+                            vol_change = true;
+                        } 
+                    }
+
+                    if vol_change{
+                        self.send_message_to_worker(
+                            worker::BusinessRequest{
+                                request_id,
+                                request:  output::runtime::Request::SetVolume(index,pa_volume.into()).into()
+                            }
+                        );
+                    }else{
+                        self.send_message_to_gateway(Reply{request_id,response: Response::OK});
+                    }   
+                }
+                else{
+                    self.send_message_to_gateway(Reply{request_id, response: Response::Error("Device doesn’t exist".to_string())})
+                }
+            },
+            Request::GetDefaultIndex => {
+                self.send_message_to_gateway(Reply{request_id,response: Response::GetDefaultIndex(self.default_output_device_index.clone())});
             },
             _ => {}
         };
@@ -229,6 +305,7 @@ pub struct Reply{
 #[derive(Debug)]
 pub enum Response {
     GetOutputDevicesList(Vec<crate::output::protocol::DeviceInfo>),
+    GetDefaultIndex(IndexDevice),
     OK,
     Error(String),
 }

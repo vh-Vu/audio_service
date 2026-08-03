@@ -19,7 +19,8 @@ use crate::business::business::{self, InitRequest};
 use crate::{RequestId, output};
 use crate::watcher::event::{self, OutputEvent};
 use crate::watcher::watcher::WatcherEvent;
-use crate::output::output::{Changed, DeviceInfo, IndexDevice};
+use crate::output::output::{DeviceInfo, IndexDevice};
+use std::any::Any;
 pub enum MailBox{
     // Business(),/
     // Watcher(),//
@@ -95,9 +96,10 @@ impl Worker{
         }
 
         let context = Rc::new(RefCell::new(context));
-        let keep_sinks_operation_callback_alive = Rc::new(RefCell::new(Vec::new()));
-        let keep_server_operation_callback_alive = Rc::new(RefCell::new(Vec::new()));
-        let real_worker = RealWorker::new(self.business, self.receiver, context.clone(),keep_sinks_operation_callback_alive.clone(),keep_server_operation_callback_alive.clone());
+
+        let keep_operations_callback_alive: Rc<RefCell<Vec<KeepOperationAlive>>> = Rc::new(RefCell::new(Vec::new()));
+        let real_worker = RealWorker::new(self.business, self.receiver, context.clone(),
+        keep_operations_callback_alive.clone());
         // let real_worker = Rc::clone(&worker);
         let _io_event = mainloop.new_io_event(
             self.read_pipe.as_raw_fd(),
@@ -115,11 +117,8 @@ impl Worker{
                 IterateResult::Err(_) => {},
                 IterateResult::Quit(_) =>{},
                 IterateResult::Success(_) => {
-                    keep_sinks_operation_callback_alive.borrow_mut().retain(|op| {
-                        op.get_state() == State::Running
-                    });
-                    keep_server_operation_callback_alive.borrow_mut().retain(|op| {
-                        op.get_state() == State::Running
+                    keep_operations_callback_alive.borrow_mut().retain(|op| {
+                        op.is_running()
                     });
                 },   
             }
@@ -127,17 +126,45 @@ impl Worker{
     }
 }
 
+pub struct Reply{
+    pub request_id: RequestId,
+    pub appcept: bool,
+}
+
+
+impl From<Reply> for business::MailBox{
+    fn from(rep: Reply) -> Self {
+        business::MailBox::Reply(rep)
+    }
+}
 
 
 
+enum KeepOperationAlive{
+    SinkOperation(Operation< dyn FnMut(ListResult<&SinkInfo<'_>>) + 'static>),
+    ServerOperation(Operation<dyn FnMut(&ServerInfo<'_>) + 'static>),
+    RequestOperation(Operation<dyn FnMut(bool) + 'static> ),
+}
 
+trait IsRunning {
+    fn is_running(&self) -> bool;
+}
+
+impl IsRunning for KeepOperationAlive{
+    fn is_running(&self) -> bool {
+        match self {
+            KeepOperationAlive::RequestOperation(op) => op.get_state() == State::Running,
+            KeepOperationAlive::ServerOperation(op) => op.get_state() == State::Running,
+            KeepOperationAlive::SinkOperation(op) => op.get_state() == State::Running,
+        }
+    }
+}
 
 struct RealWorker{
     business: Rc<RefCell<Sender<business::MailBox>>>,
     receiver: Receiver<MailBox>,
     context: Rc<RefCell<Context>>,
-    keep_sinks_operation_callback_alive: Rc<RefCell<Vec<Operation<dyn FnMut(ListResult<&SinkInfo<'_>>) + 'static>>>>,
-    keep_server_operation_callback_alive: Rc<RefCell<Vec<Operation<dyn FnMut(&ServerInfo<'_>) + 'static>>>>,
+    keep_operations_callback_alive: Rc<RefCell<  Vec<KeepOperationAlive> >>,
 }
 
 impl RealWorker{
@@ -145,12 +172,13 @@ impl RealWorker{
         business: Sender<business::MailBox>,
         receiver: Receiver<MailBox>,
         context: Rc<RefCell<Context>>,
-        keep_sinks_operation_callback_alive: Rc<RefCell<Vec<Operation<dyn FnMut(ListResult<&SinkInfo<'_>>) + 'static>>>>,
-        keep_server_operation_callback_alive: Rc<RefCell<Vec<Operation<dyn FnMut(&ServerInfo<'_>) + 'static>>>>,
+        keep_operations_callback_alive: Rc<RefCell< Vec<KeepOperationAlive> >>,
+
     ) -> Self{
         Self { 
             business: Rc::new(RefCell::new(business)), 
-            receiver, context, keep_sinks_operation_callback_alive, keep_server_operation_callback_alive }
+            receiver, context, 
+            keep_operations_callback_alive}
     }
     fn handle_pipe_event(&self){
         if let Ok(request) = self.receiver.recv(){
@@ -175,11 +203,47 @@ impl RealWorker{
 
 
 
-
     fn handle_output_request(&self, req_id: RequestId, output_req: output::runtime::Request){
+        let sender = self.business.clone();
         match output_req {
-            output::runtime::Request::SET_DEFAULT(name) => {},
-            _ => {},
+            output::runtime::Request::SET_DEFAULT(name) => {
+                
+            let op: Operation<dyn FnMut(bool) + 'static> = self.context.borrow_mut().set_default_sink(name.as_str(), move |res| {
+                RealWorker::send_message_to_business(&sender, Reply{
+                    request_id: req_id,
+                    appcept: res
+                });
+            });
+            self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::RequestOperation(op));
+
+            },
+            output::runtime::Request::SET_MUTE(index ) => {
+                let op = self.context.borrow_mut().introspect().set_sink_mute_by_index(index, true, Some(Box::new(move |res |{
+                    RealWorker::send_message_to_business(&sender, Reply{
+                        request_id: req_id,
+                        appcept: res
+                    });
+                })));
+                self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::RequestOperation(op));
+            }
+            output::runtime::Request::SetUnmute(index) => {
+                let op = self.context.borrow_mut().introspect().set_sink_mute_by_index(index, false, Some(Box::new(move |res |{
+                    RealWorker::send_message_to_business(&sender, Reply{
+                        request_id: req_id,
+                        appcept: res
+                    });
+                })));
+                self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::RequestOperation(op));
+            }
+            output::runtime::Request::SetVolume(index,channels_volume) => {
+                let op = self.context.borrow_mut().introspect().set_sink_volume_by_index(index, &channels_volume, Some(Box::new(move |res |{
+                    RealWorker::send_message_to_business(&sender, Reply{
+                        request_id: req_id,
+                        appcept: res
+                    });
+                })));
+                self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::RequestOperation(op));
+            },
         }
     }
 
@@ -234,7 +298,8 @@ impl RealWorker{
             let default_device_name: String = res.default_sink_name.as_ref().map(|cow| cow.to_string()).unwrap();
             callback(default_device_name);
         });
-        self.keep_server_operation_callback_alive.borrow_mut().push(op);
+
+        self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::ServerOperation(op));
     }
 
 
@@ -245,8 +310,7 @@ impl RealWorker{
         let op = self.context.borrow_mut().introspect().get_sink_info_list(move |sinks|{
             match sinks{
                 ListResult::Item(item) => {
-                        // let t: DeviceInfo = item.into();
-                        list_device.push(item.into());
+                    list_device.push(item.into());
                 }
                 ListResult::End => {
                     let final_list = std::mem::take(&mut list_device);
@@ -255,7 +319,7 @@ impl RealWorker{
                 _ => {},
             }
         });
-        self.keep_sinks_operation_callback_alive.borrow_mut().push(op);
+        self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::SinkOperation(op));
     }
 
     //set_default_sink
@@ -268,7 +332,7 @@ impl RealWorker{
                 callback(item.into());
             }
         });
-        self.keep_sinks_operation_callback_alive.borrow_mut().push(op);
+        self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::SinkOperation(op));
     }
 
     fn send_message_to_business<T>(sender: &Rc<RefCell<Sender<business::MailBox>>>, message: T)

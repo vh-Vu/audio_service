@@ -23,21 +23,6 @@ pub struct DeviceInfo{
     pub base: Volume,
 }
 
-pub struct Changed{
-    pub index: IndexDevice,
-    pub mute: bool,
-    pub volume: ChannelVolumes,
-}
-
-impl Changed {
-    pub fn from(device_info: DeviceInfo) -> Self{
-        Self{
-            index: device_info.index,
-            mute: device_info.mute,
-            volume: device_info.volume
-        }
-    }
-}
 
 use libpulse_binding::context::introspect;
 impl<'a> From<&'a introspect::SinkInfo<'a>> for DeviceInfo {

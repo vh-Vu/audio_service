@@ -1,8 +1,9 @@
-use libpulse_binding::volume::{ChannelVolumes, Volume};
+use libpulse_binding::volume::ChannelVolumes;
 
-use crate::{business::business, worker::worker};
+// use crate::RequestId;
+use crate::worker::worker;
 
-use super::output::{IndexDevice,DeviceInfo,Changed};
+use super::output::{IndexDevice,DeviceInfo};
 
 pub enum Event{
     REMOVED(IndexDevice),
@@ -15,7 +16,8 @@ pub enum Event{
 pub enum Request{
     SET_DEFAULT(String),
     SET_MUTE(IndexDevice),
-    SET_UNMUTE(IndexDevice),
+    SetUnmute(IndexDevice),
+    SetVolume(IndexDevice,ChannelVolumes),
 }
 
 
@@ -25,4 +27,6 @@ impl From<Request> for worker::Request {
         
     }
 }
+
+
 
