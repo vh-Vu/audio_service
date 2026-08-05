@@ -1,11 +1,8 @@
-use std::ffi::os_str::Display;
-use std::process::Output;
 use std::rc::Rc;
-use std::cell::{Ref,RefCell};
+use std::cell::{RefCell};
 use std::sync::mpsc::{Receiver, Sender};
 use std::os::fd::RawFd;
 use std::os::fd::AsRawFd;
-use libpulse_binding::mainloop::signal::Event;
 use nix::unistd::read; 
 use libpulse_binding::mainloop::standard::{Mainloop as StandardMainloop, IterateResult};
 use libpulse_binding::mainloop::api::Mainloop;
@@ -15,54 +12,22 @@ use libpulse_binding::context::introspect::{ServerInfo, SinkInfo};
 use libpulse_binding::callbacks::ListResult;
 use libpulse_binding::operation::State;
 use colored::Colorize;
-use crate::business::business::{self, InitRequest};
+use crate::business::business::{self};
+use crate::protocol::bus_worker::*;
 use crate::{RequestId, output};
-use crate::watcher::event::{self, OutputEvent};
-use crate::watcher::watcher::WatcherEvent;
 use crate::output::output::{DeviceInfo, IndexDevice};
-use std::any::Any;
+use crate::protocol::watcher_worker::*;
 pub enum MailBox{
-    // Business(),/
-    // Watcher(),//
     InitRequest(InitRequest),
-    WatcherEvent(WatcherEvent),
+    Event(Event),
     Business(BusinessRequest),
 }
 
-pub struct BusinessRequest{
-    pub request_id: RequestId,
-    pub request: Request,
-}
 
 
-impl From<BusinessRequest> for MailBox{
-    fn from(req: BusinessRequest) -> Self {
-        MailBox::Business(req)
-    }
-}
-
-pub enum Request {
-    Output(output::runtime::Request)
-}
 
 
-// impl From<Request> for MailBox {
-//     fn from(request: Request) -> Self {
-//         MailBox::Business(
-//             Request::Output()
-//         )
-//     }
-// }
 
-pub enum InitResponse{
-    DefaultOutputName(String),
-    ListOutputDevices(Vec<DeviceInfo>),
-}
-impl From<InitResponse> for business::MailBox{
-    fn from(res: InitResponse) -> Self {
-        business::MailBox::InitResponse(res)
-    }
-}
 pub struct Worker{
     receiver: Receiver<MailBox>,
     read_pipe: RawFd,
@@ -100,7 +65,6 @@ impl Worker{
         let keep_operations_callback_alive: Rc<RefCell<Vec<KeepOperationAlive>>> = Rc::new(RefCell::new(Vec::new()));
         let real_worker = RealWorker::new(self.business, self.receiver, context.clone(),
         keep_operations_callback_alive.clone());
-        // let real_worker = Rc::clone(&worker);
         let _io_event = mainloop.new_io_event(
             self.read_pipe.as_raw_fd(),
             libpulse_binding::mainloop::events::io::FlagSet::INPUT,
@@ -126,17 +90,6 @@ impl Worker{
     }
 }
 
-pub struct Reply{
-    pub request_id: RequestId,
-    pub appcept: bool,
-}
-
-
-impl From<Reply> for business::MailBox{
-    fn from(rep: Reply) -> Self {
-        business::MailBox::Reply(rep)
-    }
-}
 
 
 
@@ -178,15 +131,15 @@ impl RealWorker{
         Self { 
             business: Rc::new(RefCell::new(business)), 
             receiver, context, 
-            keep_operations_callback_alive}
+            keep_operations_callback_alive
+        }
     }
     fn handle_pipe_event(&self){
         if let Ok(request) = self.receiver.recv(){
             match request {
                 MailBox::InitRequest(init_request) => self.handle_init_request(init_request),
-                MailBox::WatcherEvent(watcher_event) => self.handle_watcher_event(watcher_event),
+                MailBox::Event(event) => self.handle_event(event),
                 MailBox::Business(req) => self.handle_request(req),
-                _ => {},
             }
         }
     }
@@ -196,55 +149,41 @@ impl RealWorker{
         match request {
             Request::Output(output_req) => self.handle_output_request(req.request_id,output_req),
         }
-        // match req {
-            
-        // }
     } 
 
 
 
     fn handle_output_request(&self, req_id: RequestId, output_req: output::runtime::Request){
         let sender = self.business.clone();
-        match output_req {
-            output::runtime::Request::SET_DEFAULT(name) => {
-                
-            let op: Operation<dyn FnMut(bool) + 'static> = self.context.borrow_mut().set_default_sink(name.as_str(), move |res| {
-                RealWorker::send_message_to_business(&sender, Reply{
-                    request_id: req_id,
-                    appcept: res
-                });
-            });
-            self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::RequestOperation(op));
+        type Reply = crate::protocol::bus_worker::Reply;
+        let request_callback = |sender: &Rc<RefCell<Sender<business::MailBox>>>,req_id,res| {
+            RealWorker::send_message_to_business(sender, Reply::new(req_id,res))
+        };
+        type Request = output::runtime::Request;
+        let op = match output_req {
+            Request::SetDefault(name) => {
+                self.context.borrow_mut().set_default_sink(name.as_str(), move |res| {
+                    request_callback(&sender,req_id,res)
+                })
+            },
+            Request::SetMute(index ) => {
+                self.context.borrow_mut().introspect().set_sink_mute_by_index(index, true, 
+                    Some(Box::new(move |res | request_callback(&sender,req_id,res))
+                ))
+            }
+            Request::SetUnmute(index) => {
+                self.context.borrow_mut().introspect().set_sink_mute_by_index(index, false, 
+                Some(Box::new(move |res | request_callback(&sender,req_id,res)))
+            )
+            }
+            Request::SetVolume(index,channels_volume) => {
+                self.context.borrow_mut().introspect().set_sink_volume_by_index(index, &channels_volume, 
+                    Some(Box::new(move |res | request_callback(&sender,req_id,res)))
+                )
+            },
+        };
 
-            },
-            output::runtime::Request::SET_MUTE(index ) => {
-                let op = self.context.borrow_mut().introspect().set_sink_mute_by_index(index, true, Some(Box::new(move |res |{
-                    RealWorker::send_message_to_business(&sender, Reply{
-                        request_id: req_id,
-                        appcept: res
-                    });
-                })));
-                self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::RequestOperation(op));
-            }
-            output::runtime::Request::SetUnmute(index) => {
-                let op = self.context.borrow_mut().introspect().set_sink_mute_by_index(index, false, Some(Box::new(move |res |{
-                    RealWorker::send_message_to_business(&sender, Reply{
-                        request_id: req_id,
-                        appcept: res
-                    });
-                })));
-                self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::RequestOperation(op));
-            }
-            output::runtime::Request::SetVolume(index,channels_volume) => {
-                let op = self.context.borrow_mut().introspect().set_sink_volume_by_index(index, &channels_volume, Some(Box::new(move |res |{
-                    RealWorker::send_message_to_business(&sender, Reply{
-                        request_id: req_id,
-                        appcept: res
-                    });
-                })));
-                self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::RequestOperation(op));
-            },
-        }
+        self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::RequestOperation(op));
     }
 
     fn handle_init_request(&self, init_request :InitRequest){
@@ -262,15 +201,16 @@ impl RealWorker{
         }
     }
 
-    fn handle_watcher_event(&self, watcher_event: WatcherEvent){  
+    fn handle_event(&self, watcher_event: Event){  
         match watcher_event {
-            WatcherEvent::Output(event) => self.handle_output_event(event),
+            Event::Output(event) => self.handle_output_event(event),
         }
     }
 
     fn handle_output_event(&self, event: OutputEvent){
         let sender = self.business.clone();
         type Event = crate::output::runtime::Event;
+
         match event {
             OutputEvent::Added(index_device) => {
                 self.get_output_device_by_index(index_device,move|device_info|{
@@ -283,7 +223,7 @@ impl RealWorker{
                 });
             },
             OutputEvent::Changed(index_device) => {
-                 self.get_output_device_by_index(index_device,move|device_info: DeviceInfo|{
+                self.get_output_device_by_index(index_device,move|device_info: DeviceInfo|{
                     RealWorker::send_message_to_business(&sender, Event::OUTPUT_CHANGED(device_info));
                 });
             },
@@ -322,7 +262,6 @@ impl RealWorker{
         self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::SinkOperation(op));
     }
 
-    //set_default_sink
     
     fn get_output_device_by_index<F>(&self, index: IndexDevice, callback: F)
     where F: Fn(DeviceInfo) + 'static
@@ -338,7 +277,7 @@ impl RealWorker{
     fn send_message_to_business<T>(sender: &Rc<RefCell<Sender<business::MailBox>>>, message: T)
     where T: Into<business::MailBox>
     {
-        sender.borrow().send(message.into()).ok();
+        let _ = sender.borrow().send(message.into());
     }
 }
 

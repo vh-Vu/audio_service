@@ -2,7 +2,8 @@ use super::output::IndexDevice;
 use crate::protocol::encode::Encode;
 use crate::protocol::decode::Decode;
 use crate::protocol::opcode;
-use crate::gateway::gateway::{self, BusinessMessage, EventMessage};
+use crate::gateway::gateway::{self};
+use crate::protocol::gw_bus::{EventMessage,Message};
 #[derive(Debug)]
 
 pub enum Request{
@@ -26,7 +27,7 @@ pub enum Event {
 impl From<Event> for gateway::MailBox {
     fn from(event: Event) -> Self {
         gateway::MailBox::Business(
-            BusinessMessage::Event(
+            Message::Event(
             EventMessage::OUTPUT(
                 event
             ))
@@ -51,7 +52,7 @@ impl Encode for Event{
             },
             Event::DEFAULT_CHANGED(index) => {
                 buf.push(opcode::OUTPUT_DEFAULT_CHANGED);
-                buf.extend_from_slice(&index.to_be_bytes());
+                buf.extend(index.to_be_bytes());
             },
             Event::UPDATED(device_info) =>{
                 buf.push(opcode::OUTPUT_UPDATED);
@@ -77,7 +78,6 @@ impl Decode for Event{
             _ =>  Event::DEFAULT_CHANGED(
                 u32::from_be_bytes(buf[1..5].try_into().unwrap())
             )
-            // _ => {},
         }
     }
 }
@@ -91,7 +91,7 @@ pub struct DeviceInfo{
 
 impl Encode for DeviceInfo {
     fn encode(&self, buf: &mut Vec<u8>){
-        buf.extend_from_slice(&self.index.to_be_bytes());
+        self.index.encode(buf);
         buf.extend_from_slice(&self.volume.to_be_bytes());
         buf.push(self.mute as u8);
         buf.extend_from_slice(&(self.name.len() as u16).to_be_bytes());

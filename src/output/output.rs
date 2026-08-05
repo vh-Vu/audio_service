@@ -1,5 +1,6 @@
 use crate::business::business::{self, Event::Output};
 use super::runtime;
+use crate::protocol::encode::Encode;
 use libpulse_binding::volume::{ChannelVolumes, Volume};
 
 pub type IndexDevice = u32;
@@ -12,7 +13,11 @@ impl From<runtime::Event> for business::MailBox {
     }
 }
 
-
+impl Encode for IndexDevice{
+    fn encode(&self,buf:&mut Vec<u8>) {
+        buf.extend_from_slice(&self.to_be_bytes());
+    }
+}
 
 pub struct DeviceInfo{
     pub name: String,

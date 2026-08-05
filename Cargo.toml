@@ -8,7 +8,6 @@ pulsectl-rs = "0.3.2"
 libpulse-binding = "2.30.1"
 colored = "3"
 nix = { version = "0.27", features = ["fs"] }
-anyhow = "1.0"
 libpulse-sys = "1.23.0"
 base64 = "0.23.0"
 thiserror = "1.0"

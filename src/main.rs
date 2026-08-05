@@ -7,7 +7,6 @@ mod output;
 mod protocol;
 use std::thread;
 use std::sync::mpsc::channel;
-use std::os::fd::RawFd;
 use crate::watcher::watcher::Watcher;
 use crate::{gateway::gateway::*, worker::worker::Worker};
 use crate::business::business::*;
@@ -23,19 +22,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tx_gw_clone = tx_gw.clone();
     thread::spawn(move|| {
         let mut gateway = Gateway::new(tx_gw_clone,rx_gw,tx_bus_clone);
-        gateway.run();
+        let _ = gateway.run();
     });
     let ( read_pipe,write_pipe) = pipe().unwrap();
     let (tx_worker,rx_worker) = channel::<worker::worker::MailBox>();
     
     let tx_bus_clone = tx_bus.clone();
     thread::spawn(move|| {
-        let mut worker = Worker::new(rx_worker, read_pipe, tx_bus_clone);
+        let worker = Worker::new(rx_worker, read_pipe, tx_bus_clone);
         worker.run();
     });
     let tx_worker_clone = tx_worker.clone();
     thread::spawn(move|| {
-        let mut watcher = Watcher::new(tx_bus, tx_worker_clone, write_pipe);
+        let watcher = Watcher::new(tx_bus, tx_worker_clone, write_pipe);
         watcher.run();
     });
     let mut business = Business::new(tx_worker,rx_bus, tx_gw,write_pipe);

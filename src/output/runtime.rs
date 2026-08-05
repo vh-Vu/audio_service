@@ -1,10 +1,7 @@
 use libpulse_binding::volume::ChannelVolumes;
 
-// use crate::RequestId;
-use crate::worker::worker;
-
 use super::output::{IndexDevice,DeviceInfo};
-
+use crate::protocol::bus_worker;
 pub enum Event{
     REMOVED(IndexDevice),
     OUTPUT_CHANGED(DeviceInfo),
@@ -14,17 +11,16 @@ pub enum Event{
 
 
 pub enum Request{
-    SET_DEFAULT(String),
-    SET_MUTE(IndexDevice),
+    SetDefault(String),
+    SetMute(IndexDevice),
     SetUnmute(IndexDevice),
     SetVolume(IndexDevice,ChannelVolumes),
 }
 
 
-impl From<Request> for worker::Request {
+impl From<Request> for bus_worker::Request {
     fn from(req: Request) -> Self {
-        worker::Request::Output(req)
-        
+        bus_worker::Request::Output(req)
     }
 }
 

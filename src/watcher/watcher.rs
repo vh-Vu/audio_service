@@ -4,16 +4,10 @@ use pulsectl::Handler;
 use libpulse_binding::context::subscribe::{Facility, Operation,InterestMaskSet};
 use nix::unistd::write; 
 
-use crate::business::business::MailBox::Event;
-use crate::watcher::event::OutputEvent;
 use crate::{business::business};
 use crate::worker::worker;
-use crate::output::runtime;
-
-pub enum WatcherEvent{
-    Output(OutputEvent),
-}
-
+use crate::output;
+use crate::protocol::watcher_worker::*;
 
 
 pub struct Watcher{
@@ -32,7 +26,7 @@ impl Watcher {
     }
 
     pub fn run(&self) {
-        let mut handler = Handler::connect("audio_service_watcher").unwrap();
+        let handler = Handler::connect("audio_service_watcher").unwrap();
         let wk_sender = self.worker.clone();
         let bus_sender = self.business.clone();
         let write_worker_pipe = self.write_worker_pipe.clone();
@@ -45,7 +39,7 @@ impl Watcher {
                         if let Some(op) = operation{
                             match op {
                                 Operation::Removed => {
-                                    bus_sender.send(runtime::Event::REMOVED(index).into()).ok();
+                                    let _ = bus_sender.send(output::runtime::Event::REMOVED(index).into());
                                 },
                                 Operation::New => Watcher::send_message_to_worker(wk_sender,write_worker_pipe,OutputEvent::Added(index)),
                                 Operation::Changed => Watcher::send_message_to_worker(wk_sender, write_worker_pipe, OutputEvent::Changed(index)),
@@ -67,7 +61,7 @@ impl Watcher {
     }
 
     // sua sau
-    fn send_message_to_worker(sender: Sender<worker::MailBox>,write_worker_pipe:RawFd, message: OutputEvent){
+    fn send_message_to_worker(sender: Sender<worker::MailBox>, write_worker_pipe:RawFd, message: OutputEvent){
         sender.send(message.into()).ok();
         write(write_worker_pipe,&[1]).ok();
     }

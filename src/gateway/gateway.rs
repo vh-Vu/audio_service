@@ -1,44 +1,25 @@
 use std::collections::HashMap;
 use std::fs;
 use std::os::unix::net::{UnixListener, UnixStream}; 
-use std::io::{BufRead, BufReader, Read, Write};         
+use std::io::{BufRead, BufReader, Write};         
 use std::sync::mpsc::{Receiver, Sender};      
 use std::thread;
 use crate::RequestId;
-use crate::gateway::message::GatewayRequest;
-use super::message::Request;
-use crate::output::{self, protocol};
-use crate::business::business::{self, Reply,Response};
+use crate::output::{self};
+use crate::business::business::{self};
 use crate::protocol::opcode;
 use crate::protocol::encode::Encode;
 const CLIENT_LIMITS: usize = 10;
 const SOCKET_PATH: &str = "/tmp/simple_audio_service.sock";
 use base64::{engine::general_purpose, Engine as _};
 use thiserror::Error;
+use crate::protocol::gw_bus::*;
 
 pub enum MailBox{
-    Business(BusinessMessage),
+    Business(Message),
     Client(ClientMessage),
 }
 
-pub enum BusinessMessage{
-    Reply(Reply),
-    Event(EventMessage)
-}
-
-pub enum EventMessage{
-    OUTPUT(output::protocol::Event)
-}
-
-impl Encode for EventMessage{
-    fn encode(&self,buf:&mut Vec<u8>) {
-        match self {
-            EventMessage::OUTPUT(event) => {
-                event.encode(buf);
-            }
-        }
-    }
-}
 
 type ClientId = usize;
 type ClientRequestId = u64;
@@ -58,8 +39,9 @@ enum ClientMessage{
 
 pub struct Gateway{
     next_request_id: RequestId,
+    next_client_id: ClientId,
     pending_request: HashMap<RequestId,PendingRequest>,
-    clients_unix_stream:  Vec<Option<UnixStream>>,
+    clients_unix_stream: HashMap<ClientId,UnixStream>,
     sender: Sender<MailBox>,
     receiver: Receiver<MailBox>,
     business: Sender<business::MailBox>,
@@ -74,14 +56,12 @@ impl Gateway{
     pub fn new(sender: Sender<MailBox>, receiver: Receiver<MailBox>,
         business:Sender<business::MailBox>
     ) -> Self{
-        let mut clients_unix_stream = Vec::with_capacity(10);
-        for _ in 0..CLIENT_LIMITS{
-            clients_unix_stream.push(None);
-        }
         Self {
-            next_request_id: 0, 
+            next_request_id: 0,
+            next_client_id: 0, 
             pending_request: HashMap::new(),
-            clients_unix_stream, sender,receiver,business,
+            clients_unix_stream: HashMap::new(), 
+            sender,receiver,business,
             buffer: Vec::with_capacity(1024),
         }
     }
@@ -111,11 +91,11 @@ impl Gateway{
         Ok(())
     }
 
-    fn handle_business_message(&mut self, message: BusinessMessage){
+    fn handle_business_message(&mut self, message: Message){
 
         match message{
-            BusinessMessage::Event(event) => self.broadcast(event),
-            BusinessMessage::Reply(reply) => self.handle_reply(reply),
+            Message::Event(event) => self.broadcast(event),
+            Message::Reply(reply) => self.handle_reply(reply),
         }
 
     }
@@ -140,35 +120,30 @@ impl Gateway{
                 Response::GetOutputDevicesList(list_outputs) =>{
                     self.buffer.push(opcode::LIST_OUTPUTS);
                     self.buffer.extend_from_slice(&client_request_id_slice);
-                    for device_info in list_outputs{
-                        device_info.encode(&mut self.buffer);
-                    }
+                    list_outputs.into_iter().for_each(|device_info| device_info.encode(&mut self.buffer));
                 },
                 Response::GetDefaultIndex(index) => {
                     self.buffer.push(opcode::DEFAULT_OUTPUT);
                     self.buffer.extend_from_slice(&client_request_id_slice);
-                    self.buffer.extend_from_slice(&index.to_be_bytes());
+                    index.encode(&mut self.buffer);
                 },
             }
-            println!("{:?}",self.buffer);
+
             let message = &self.encode_message().into_bytes();
-            if let Some(Some(stream)) = self.clients_unix_stream.get_mut(client_id){
+            if let Some(stream) = self.clients_unix_stream.get_mut(&client_id){
                 write_message(stream,message);
             }
         }
         self.pending_request.remove(&req_id);
     }
 
+
     fn broadcast(&mut self, event: EventMessage){
 
         event.encode(&mut self.buffer);
         let message = &self.encode_message().into_bytes();
+        self.clients_unix_stream.values_mut().for_each(|stream|  write_message(stream, message));
 
-        for client in self.clients_unix_stream.iter_mut(){
-            if let Some(stream) = client{
-                write_message(stream, message);
-            }
-        }
     }
 
     fn encode_message(&mut self) -> String{
@@ -186,46 +161,31 @@ impl Gateway{
         };
         self.pending_request.insert(self.next_request_id, pending_request);
         self.business.send(GatewayRequest::new(self.next_request_id, request).into()).ok();
-                    println!("--> SEND");
 
         self.next_request_id+=1;
 
-        // mailbox
     }
     fn handle_new_connect(&mut self,stream: UnixStream){
-        let idx = match self.clients_unix_stream.iter().position(|f| f.is_none()){
-            Some(id) => id,
-            None =>{
-
-                return ;
-                //
-                // contiue;
-            }  
-        };
         let mut write_half = match stream.try_clone() {
             Ok(stream) => stream,
-            Err(e) => {
+            Err(_) => {
                 return;
             }            
         };
         write_half.write_all("OK\n".as_bytes()).ok();
-        self.clients_unix_stream[idx] = Some(write_half);
+        self.clients_unix_stream.insert(self.next_client_id,write_half);
         self.change_connect_availble();
-        spawn_client_listener(stream,idx,self.sender.clone());
+        spawn_client_listener(stream,self.next_client_id,self.sender.clone());
+        self.next_client_id+=1;
+
     }
 
     fn change_connect_availble(&self){
-        let mut left = 0;
-        for connect in &self.clients_unix_stream{
-            if connect.is_none(){
-                left+=1;
-            }
-        }
-        println!("{} ",left);
+       
     }
 
     fn handle_client_disconnect(&mut self, client_id: ClientId){
-        self.clients_unix_stream[client_id] = None;
+        self.clients_unix_stream.remove(&client_id);
         println!("Some one out");
     }
 
@@ -272,10 +232,7 @@ fn parse_request(buf: Vec<u8>) -> Result<(ClientRequestId,Request),ListernerErr>
 
     let request = match type_request {
         opcode::GET_OUTPUTS => Request::Output(output::protocol::Request::GetListDevices),
-        opcode::GET_DEFAULT_OUTPUT => {
-                                println!("DA");
-
-            Request::Output(output::protocol::Request::GetDefaultIndex)},
+        opcode::GET_DEFAULT_OUTPUT => Request::Output(output::protocol::Request::GetDefaultIndex),
         opcode::SET_OUTPUT_MUTE => {
             let index = u32::from_be_bytes(buf[9..13].try_into().unwrap());
             Request::Output(output::protocol::Request::SetMute(index))
@@ -295,37 +252,32 @@ fn parse_request(buf: Vec<u8>) -> Result<(ClientRequestId,Request),ListernerErr>
         },
         _ => return Err(ListernerErr::WrongMessage),
     };
-          println!("{:?}",buf);
-        println!("{:?}",type_request == opcode::GET_OUTPUTS);
+
     Ok((client_request_id, request))
     
 }
 
-// fn get_index
 
 
-
-fn spawn_client_listener(mut reading_stream: UnixStream,client_id: ClientId,sender_to_gwm: Sender<MailBox>){
+fn spawn_client_listener(reading_stream: UnixStream,client_id: ClientId,sender_to_gwm: Sender<MailBox>){
     thread::spawn(move || {
         let mut buf: Vec<u8> = Vec::with_capacity(1024);
         let mut reader = BufReader::new(reading_stream);
+        
         while let Ok(_) = listener(&mut reader, &mut buf){
             if let Ok(binary) = decode_base64(&mut buf){
-                // let (client_request_id, request) = parse_request(binary).unwrap_or(break);
-                // let _ = sender_to_gwm.send(ClientRequest::new(client_id, client_request_id, request).into());
+
                 let (client_request_id, request) = match parse_request(binary) {
-    Ok(res) => res,
-    Err(err) => {
-        println!("Parse request thất bại do lỗi: {:?}", err);
-        break; // Lúc này mới break
-    }
-};
-println!("Parse ");
-let _ = sender_to_gwm.send(ClientRequest::new(client_id, client_request_id, request).into());
+                    Ok(res) => res,
+                    Err(_) => { break; }
+                };
+
+                let _ = sender_to_gwm.send(ClientRequest::new(client_id, client_request_id, request).into());
                 buf.clear();
             }else { break }
-            
         }
+
+
         sender_to_gwm.send(MailBox::Client(ClientMessage::Disconnect(client_id))).ok();
     });
 }

@@ -7,28 +7,34 @@ UDS path:
 ```/tmp/simple_audio_service.sock```
 Using base64 for communication
 Endpacket with '\n'
-# HEADER
-
-## Header Request
+# Name - Field - Description
 
 
-This is a structure for a request
+| Field            | Size    | Description                         | 
+| ---------------- | ------- | ----------------------------------- | 
+| Opcode           | 1 Byte  | Type of (Request, Respone, Event)   |
+| Client Request ID| 8 Bytes | Client generated request identifier |
+| Payload          | Dynamic | Depend on request                   |
 
+
+## Header Response
+
+
+
+## Header Event
+
+
+
+# REQUEST
+
+## Header
 | Opcode  | Client Request ID | Payload |
 | ------- | ----------------- | ------- |
 | 1 Byte  | 8 Bytes           | Dynamic | 
 
----
-
-| Field            | Size    | Description                         | 
-| ---------------- | ------- | ----------------------------------- | 
-| Opcode           | 1 Byte  | Request type                        |
-| Client Request ID| 8 Bytes | Client generated request identifier |
-| Payload          | Dynamic | Depend on request                   |               
-
-# REQUEST
-
 ## OUTPUT REQUEST
+
+
 | Request            | Opcode | Payload                       | Description               |
 | ------------------ | :----: | ----------------------------- | ------------------------- |
 | GET_OUTPUTS        |  0x01  | None                          | Get all output devices    |
@@ -38,6 +44,10 @@ This is a structure for a request
 | SET_DEFAULT_OUTPUT |  0x05  | `u32 output_id`               | Set default output device |
 | SET_OUTPUT_VOLUME  |  0x06  | `u32 output_id`, `f32 volume` | Set output volume         |
 # RESPONSE
+## Header
+| Opcode  | Client Request ID | Payload |
+| ------- | ----------------- | ------- |
+| 1 Byte  | 8 Bytes           | Dynamic | 
 
 | Response           | Opcode | Payload           |
 | ------------------ | :----: | ----------------- |
@@ -48,6 +58,11 @@ This is a structure for a request
 
 
 # Event
+## Header
+| Opcode  | Payload |
+| ------- | ------- |
+| 1 Byte  | Dynamic | 
+
 ## OUTPUT EVENT
 | Event                  | Opcode | Payload         |
 | ---------------------- | ------ | --------------- |
@@ -55,6 +70,7 @@ This is a structure for a request
 | OUTPUT_REMOVED         | 0x14   | `u32 output_id` |
 | OUTPUT_ADDED           | 0x15   | `DeviceInfo`    |
 | OUTPUT_DEFAULT_CHANGED | 0x16   | `u32 output_id` |
+
 # Structer
 ## DeviceInfo
 
