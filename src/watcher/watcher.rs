@@ -1,12 +1,13 @@
 use std::sync::mpsc::Sender;
 use std::os::fd::RawFd;    
+use libpulse_binding::context::subscribe::Facility::Client;
 use pulsectl::Handler;
 use libpulse_binding::context::subscribe::{Facility, Operation,InterestMaskSet};
 use nix::unistd::write; 
 
 use crate::{business::business};
 use crate::worker::worker;
-use crate::output;
+use crate::{client, output, playback_stream};
 use crate::protocol::watcher_worker::*;
 
 
@@ -48,22 +49,43 @@ impl Watcher {
                        
                     },
                     Some(Facility::Server) => Watcher::send_message_to_worker(wk_sender,write_worker_pipe,OutputEvent::DefaultChanged),
+                    Some(Facility::Client) => {
+                        if let Some(op) = operation{
+                            match op {
+                                Operation::New =>     Watcher::send_message_to_worker(wk_sender, write_worker_pipe, Event::ClientAdded(index)),
+                                Operation::Removed =>   { let _ = bus_sender.send(client::client::Event::Remove(index).into());}
+,
+                                 _ => {},
+                            }
+                        }
+                    }
+                    Some(Facility::SinkInput) => {
+                        if let Some(op) = operation{
+                            match op {
+                                Operation::New => Watcher::send_message_to_worker(wk_sender, write_worker_pipe, Event::PlaybackAdded(index)),
+                                Operation::Removed =>    { let _ = bus_sender.send(playback_stream::playback_stream::Event::Remove(index).into());}
+                                _ => {},
+
+                            }
+                        }
+                    }
                     _ => {}
                 } 
             }
 
         )));
-        let mask = InterestMaskSet::SINK| InterestMaskSet::SERVER;
+        let mask = InterestMaskSet::SINK| InterestMaskSet::SERVER | InterestMaskSet::CLIENT | InterestMaskSet::SINK_INPUT ;
         handler.context.borrow_mut().subscribe(mask, |_| {});
         loop {
             handler.mainloop.borrow_mut().iterate(true);
         }
     }
 
-    // sua sau
-    fn send_message_to_worker(sender: Sender<worker::MailBox>, write_worker_pipe:RawFd, message: OutputEvent){
-        sender.send(message.into()).ok();
-        write(write_worker_pipe,&[1]).ok();
+    fn send_message_to_worker<T>(sender: Sender<worker::MailBox>, write_worker_pipe:RawFd, message: T)
+    where T: Into<worker::MailBox>
+    {
+        let _ = sender.send(message.into());
+        let _ = write(write_worker_pipe,&[1]);
     }
     
 }

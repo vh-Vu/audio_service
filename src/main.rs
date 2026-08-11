@@ -5,13 +5,14 @@ mod worker;
 mod watcher;
 mod output;
 mod protocol;
+mod playback_stream;
+mod client;
 use std::thread;
 use std::sync::mpsc::channel;
 use crate::watcher::watcher::Watcher;
 use crate::{gateway::gateway::*, worker::worker::Worker};
 use crate::business::business::*;
 use nix::unistd::{pipe}; 
-
 
 pub type RequestId = u64;
 

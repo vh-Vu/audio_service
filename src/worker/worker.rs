@@ -7,14 +7,17 @@ use nix::unistd::read;
 use libpulse_binding::mainloop::standard::{Mainloop as StandardMainloop, IterateResult};
 use libpulse_binding::mainloop::api::Mainloop;
 use libpulse_binding::context::{Context, State as ContextState,FlagSet};
+use libpulse_binding::context::subscribe::{Facility, InterestMaskSet};
 use libpulse_binding::operation::Operation;
-use libpulse_binding::context::introspect::{ServerInfo, SinkInfo};
+use libpulse_binding::context::introspect::{ClientInfo, ServerInfo, SinkInfo, SinkInputInfo};
 use libpulse_binding::callbacks::ListResult;
 use libpulse_binding::operation::State;
 use colored::Colorize;
 use crate::business::business::{self};
+use crate::playback_stream::playback_stream::PlaybackStream;
 use crate::protocol::bus_worker::*;
-use crate::{RequestId, output};
+use crate::client::client;
+use crate::{RequestId, output, playback_stream};
 use crate::output::output::{DeviceInfo, IndexDevice};
 use crate::protocol::watcher_worker::*;
 pub enum MailBox{
@@ -48,9 +51,9 @@ impl Worker{
         let mut mainloop = StandardMainloop::new().unwrap();
         let mut context = Context::new(&mainloop, "audio_service_worker").unwrap();
 
+        
         context.connect(None, FlagSet::NOFLAGS, None).unwrap();
-
-
+        
         loop {
             mainloop.iterate(true);
             match context.get_state() {
@@ -59,12 +62,68 @@ impl Worker{
                 _ => {}
             }
         }
-
+                let mark = InterestMaskSet::SINK;
+        context.subscribe(mark, |_| {});
+        
+       
         let context = Rc::new(RefCell::new(context));
-
+        // let context_inner = context.clone();
         let keep_operations_callback_alive: Rc<RefCell<Vec<KeepOperationAlive>>> = Rc::new(RefCell::new(Vec::new()));
+        // let sender = self.business.clone();
         let real_worker = RealWorker::new(self.business, self.receiver, context.clone(),
         keep_operations_callback_alive.clone());
+        // let keep_operations_callback_alive_inner = keep_operations_callback_alive.clone();
+        // context.borrow_mut().set_subscribe_callback(Some(Box::new(
+        //     move |f,o,_i| {
+        //         type OperationEvent = libpulse_binding::context::subscribe::Operation;
+        //         type Event = crate::output::runtime::Event;
+        //         // keep_operations_callback_alive_2;
+        //         let s = sender.clone();
+        //         let callback = move |name|{
+        //             let _ = s.send( Event::DEFAULT_CHANGED(name).into());
+        //         } ;
+        //         if let Some(ff) = f{
+        //             match ff {
+        //                 Facility::Sink => {
+        //                     if let Some(op) = o{
+        //                         match op {
+        //                             // let a = 
+        //                             OperationEvent::Removed => {
+                                       
+        //                                 let op: Operation<dyn FnMut(&ServerInfo<'_>) + 'static> = context_inner.borrow_mut().introspect().get_server_info(move |res| {
+
+        //                                         let default_device_name: String = res.default_sink_name.as_ref().map(|cow| cow.to_string()).unwrap();                                               
+        //                                         callback(default_device_name)
+                                                
+        //                                 });
+        //                                 keep_operations_callback_alive_inner.borrow_mut().push(KeepOperationAlive::ServerOperation(op));
+        //                             }
+        //                             _ => {
+
+        //                                 //  let op = context_inner.borrow_mut().introspect().get_server_info(move |res| {
+        //                                 //         let s = sender.clone();
+
+        //                                 //         let default_device_name: String = res.default_sink_name.as_ref().map(|cow| cow.to_string()).unwrap();
+        //                                 //         // callback(default_device_name);
+        //                                 //         let callback = move |name: String|{
+        //                                 //             let _ = s.send( Event::DEFAULT_CHANGED(name).into());
+
+        //                                 //         } ;
+        //                                 //         callback(default_device_name)
+                                                
+        //                                 // });
+        //                                 // keep_operations_callback_alive_inner.borrow_mut().push(KeepOperationAlive::ServerOperation(op));
+        //                             },
+        //                         }
+        //                     }
+        //                     // RealWorker::sen
+        //                 }   
+        //                 _ => {},
+        //             }
+        //         }
+        //     }
+        // )));
+
         let _io_event = mainloop.new_io_event(
             self.read_pipe.as_raw_fd(),
             libpulse_binding::mainloop::events::io::FlagSet::INPUT,
@@ -97,6 +156,8 @@ enum KeepOperationAlive{
     SinkOperation(Operation< dyn FnMut(ListResult<&SinkInfo<'_>>) + 'static>),
     ServerOperation(Operation<dyn FnMut(&ServerInfo<'_>) + 'static>),
     RequestOperation(Operation<dyn FnMut(bool) + 'static> ),
+    AppOperation(Operation<dyn FnMut(ListResult<&SinkInputInfo<'_>>) + 'static>),
+    ClientOperation(Operation<dyn FnMut(ListResult<&ClientInfo<'_>>) + 'static>),
 }
 
 trait IsRunning {
@@ -109,6 +170,8 @@ impl IsRunning for KeepOperationAlive{
             KeepOperationAlive::RequestOperation(op) => op.get_state() == State::Running,
             KeepOperationAlive::ServerOperation(op) => op.get_state() == State::Running,
             KeepOperationAlive::SinkOperation(op) => op.get_state() == State::Running,
+            KeepOperationAlive::AppOperation(op) => op.get_state() == State::Running,
+            KeepOperationAlive::ClientOperation(op) => op.get_state() == State::Running,
         }
     }
 }
@@ -142,6 +205,7 @@ impl RealWorker{
                 MailBox::Business(req) => self.handle_request(req),
             }
         }
+        
     }
 
     fn handle_request(&self, req: BusinessRequest){
@@ -198,12 +262,65 @@ impl RealWorker{
             InitRequest::GetOutputDevicesList => self.get_list_output_device(move|list|{
                 RealWorker::send_message_to_business(&sender, InitResponse::ListOutputDevices(list));
             }),
+            InitRequest::GetPlaybackStreamList => self.test(),
+            InitRequest::GetClientsUsingOutputList => {
+                let callback = move|message:Vec<client::Client>|{
+                    RealWorker::send_message_to_business(&sender, InitResponse::ListClientUsingOutput(message));
+                };
+                let mut list: Vec<client::Client> = Vec::new();
+                let op = self.context.borrow_mut().introspect().get_client_info_list(move |res|{
+                    match res {
+                        ListResult::Item(item) => list.push(item.into()),
+                        ListResult::End =>{
+                            let final_list = std::mem::take(&mut list);
+                            callback(final_list)
+                        },
+                        _ => {}
+                    }
+                });
+                self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::ClientOperation(op));
+            }
         }
     }
 
     fn handle_event(&self, watcher_event: Event){  
         match watcher_event {
             Event::Output(event) => self.handle_output_event(event),
+            Event::ClientAdded(index) => {
+                let sender = self.business.clone();
+                let callback = move|message:Vec<client::Client>|{
+                    RealWorker::send_message_to_business(&sender, client::Event::Added(message));
+                };
+                let mut list: Vec<client::Client> = Vec::new();
+                let op = self.context.borrow_mut().introspect().get_client_info(index,move|res|{
+                    match res {
+                        ListResult::Item(item) => list.push(item.into()),
+                        ListResult::End =>{
+                            let final_list = std::mem::take(&mut list);
+                            callback(final_list)
+                        },
+                        _ => {}
+                    }
+                });
+                self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::ClientOperation(op));},
+            Event::PlaybackAdded(index) => {
+                let sender = self.business.clone();
+                let callback = move|message:Vec<PlaybackStream>|{
+                    RealWorker::send_message_to_business(&sender, playback_stream::playback_stream::Event::Added(message));
+                };
+                let mut list: Vec<PlaybackStream> = Vec::new();
+                let op = self.context.borrow_mut().introspect().get_sink_input_info(index, move |res| {
+                    match res {
+                        ListResult::Item(item) => list.push(item.into()),
+                        ListResult::End =>{
+                            let final_list = std::mem::take(&mut list);
+                            callback(final_list)
+                        },
+                        _ => {}   
+                    }
+                });
+                self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::AppOperation(op));
+            },
         }
     }
 
@@ -228,6 +345,31 @@ impl RealWorker{
                 });
             },
         }
+    }
+
+    fn test(&self){
+        let mut list: Vec<PlaybackStream> = Vec::new();
+        let sender = self.business.clone();
+        let callback = move|message:Vec<PlaybackStream>|{
+            RealWorker::send_message_to_business(&sender, InitResponse::ListPlaybackStream(message));
+        };
+        let op = self.context.borrow_mut().introspect().get_sink_input_info_list(
+            move |res|{
+                match res{
+                    ListResult::Item(item) => {
+                        list.push(item.into());
+                    },
+                    ListResult::End => {
+                        let final_list = std::mem::take(&mut list);
+                        callback(final_list)
+                    },
+                    _ => {},
+                }
+                
+            },
+        );
+        self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::AppOperation(op));
+        
     }
 
     fn get_default_output_device<F>(&self, callback: F)

@@ -15,3 +15,10 @@ pub const OUTPUT_DEFAULT_CHANGED: u8 = 0x16;
 
 pub const OK: u8 = 0xF0;
 pub const ERROR: u8 = 0xFF; 
+
+pub const GET_PLAYBACKS: u8 = 0x21;
+pub const SET_PLAYBACKS_MUTE: u8 = 0x22;
+pub const SET_PLAYBACKS_UNMUTE: u8 = 0x23;
+pub const SET_PLAYBACKS_VOLUME: u8 = 0x24;
+
+pub const LIST_PLAYBACKS: u8 = 0x31;

@@ -1,7 +1,8 @@
 use crate::output::output::{IndexDevice};
-use crate::output;
+use crate::{output, playback_stream};
 use crate::output::protocol::{Event};
 use crate::RequestId;
+use crate::playback_stream::protocol::PlaybackStreamInfo;
 use super::encode::Encode;
 use crate::gateway::gateway;
 use crate::business::business;
@@ -11,6 +12,7 @@ use crate::business::business;
 #[derive(Debug)]
 pub enum Request{
     Output(output::protocol::Request),
+    Playback(playback_stream::protocol::Request)
 }
 
 
@@ -40,6 +42,7 @@ pub struct Reply{
 #[derive(Debug)]
 pub enum Response {
     GetOutputDevicesList(Vec<crate::output::protocol::DeviceInfo>),
+    GetPlaybackList(Vec<PlaybackStreamInfo>),
     GetDefaultIndex(IndexDevice),
     OK,
     Error(String),

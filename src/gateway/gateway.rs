@@ -4,7 +4,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::io::{BufRead, BufReader, Write};         
 use std::sync::mpsc::{Receiver, Sender};      
 use std::thread;
-use crate::RequestId;
+use crate::{RequestId, playback_stream};
 use crate::output::{self};
 use crate::business::business::{self};
 use crate::protocol::opcode;
@@ -12,6 +12,7 @@ use crate::protocol::encode::Encode;
 const CLIENT_LIMITS: usize = 10;
 const SOCKET_PATH: &str = "/tmp/simple_audio_service.sock";
 use base64::{engine::general_purpose, Engine as _};
+use nix::libc::SELFMAG;
 use thiserror::Error;
 use crate::protocol::gw_bus::*;
 
@@ -127,7 +128,13 @@ impl Gateway{
                     self.buffer.extend_from_slice(&client_request_id_slice);
                     index.encode(&mut self.buffer);
                 },
+                Response::GetPlaybackList(list) => {
+                    self.buffer.push(opcode::LIST_PLAYBACKS);
+                    self.buffer.extend_from_slice(&client_request_id_slice);
+                    list.into_iter().for_each(|playback_stream_info| playback_stream_info.encode(&mut self.buffer));
+                }
             }
+                    // println!("HA");
 
             let message = &self.encode_message().into_bytes();
             if let Some(stream) = self.clients_unix_stream.get_mut(&client_id){
@@ -250,6 +257,7 @@ fn parse_request(buf: Vec<u8>) -> Result<(ClientRequestId,Request),ListernerErr>
             let vol = f32::from_be_bytes(buf[13..17].try_into().unwrap());
             Request::Output(output::protocol::Request::SetVolume(index,vol))
         },
+        opcode::GET_PLAYBACKS => Request::Playback(playback_stream::protocol::Request::GetPlaybacks),
         _ => return Err(ListernerErr::WrongMessage),
     };
 

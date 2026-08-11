@@ -17,13 +17,6 @@ Endpacket with '\n'
 | Payload          | Dynamic | Depend on request                   |
 
 
-## Header Response
-
-
-
-## Header Event
-
-
 
 # REQUEST
 
@@ -43,6 +36,14 @@ Endpacket with '\n'
 | SET_OUTPUT_UNMUTE  |  0x04  | `u32 output_id`               | Unmute output device      |
 | SET_DEFAULT_OUTPUT |  0x05  | `u32 output_id`               | Set default output device |
 | SET_OUTPUT_VOLUME  |  0x06  | `u32 output_id`, `f32 volume` | Set output volume         |
+
+## PLAYBACK REQUEST
+| Request            | Opcode | Payload                       | Description               |
+| ------------------ | :----: | ----------------------------- | ------------------------- |
+| GET_PLAYBACKS      |  0x21  | None                          |     |
+
+
+
 # RESPONSE
 ## Header
 | Opcode  | Client Request ID | Payload |
@@ -55,6 +56,7 @@ Endpacket with '\n'
 | LIST_OUTPUTS       | 0x11   | `Vec<DeviceInfo>` |
 | DEFAULT_OUTPUT     | 0x12   | `u32 output_id`   |
 | ERROR              | 0xFF   | `String`          |
+| LIST_PLAYBACKS     | 0x31   | `Vec<PlaybackStreamInfo>`|
 
 
 # Event
@@ -74,10 +76,26 @@ Endpacket with '\n'
 # Structer
 ## DeviceInfo
 
-| Feild       | Type   | Description |
+| Field       | Type   | Description |
 | ----------- | ------ | ----------- |
 | index       | u32    | |
 | volume      | f32    | 0.00 ~ 1.00 |
 | mute        | bool   | |
 | name_length | u16    | Length of the name field|
 | name        | String | Name device (not real name) that human can read|
+
+## PlaybackStreamInfo
+
+
+| Field       | Type   | Description |
+| ----------- | ------ | ----------- |
+| index       | u32    | |
+| volume      | f32    | 0.00 ~ 1.00 |
+| mute        | bool   | |
+| name_length | u16    | Length of the name field|
+| name        | String | Name playback|
+| app_name_length| u16 | Length of the app_name field|
+| app_name    | String | Name app (client)|
+| device_index       | u32    | |
+| device_name_length| u16 | Length of the device_name field|
+| device_name    | String | Name device (not real name) that human can read|

@@ -2,16 +2,20 @@
 use std::sync::mpsc::{Receiver, Sender};
 use std::os::fd::RawFd;    
 use crate::gateway::gateway::{self};
-use crate::RequestId;
+use crate::playback_stream::playback_stream::{self,IndexPlaybackStream,PlaybackStream};
+use crate::playback_stream::protocol::PlaybackStreamInfo;
+// use crate::playback_stream;
+use crate::{RequestId};
 use crate::worker::worker;
 use crate::output::output::{DeviceInfo,IndexDevice};
+use nix::libc::sock_filter;
 use nix::unistd::{write};
 use std::collections::HashMap;
 use crate::output;
 use libpulse_sys::volume::pa_cvolume;
 use crate::protocol::bus_worker::{self,InitRequest,InitResponse};
 use crate::protocol::gw_bus::*;
-
+use crate::client::client::{self, IndexClient,Client};
 pub enum MailBox{
     Request(GatewayRequest),
     Reply(bus_worker::Reply),
@@ -20,7 +24,9 @@ pub enum MailBox{
 }
 
 pub enum Event{
-    Output(output::runtime::Event)
+    Output(output::runtime::Event),
+    Client(client::Event),
+    PlaybackStream(playback_stream::Event),
 }
 
 pub struct Business{
@@ -31,6 +37,9 @@ pub struct Business{
     default_output_device: String,
     output_devices: HashMap<IndexDevice,DeviceInfo>,
     default_output_device_index: IndexDevice,
+    clients: HashMap<IndexClient,Client>,
+    playbacks: HashMap<IndexPlaybackStream,PlaybackStream>,
+    // sinks_input: H
 }
 
 
@@ -49,6 +58,8 @@ impl Business{
             default_output_device: String::new(),
             output_devices: HashMap::new(),
             default_output_device_index: 0,
+            clients: HashMap::new(),
+            playbacks: HashMap::new(),
         }
     }
 
@@ -57,7 +68,8 @@ impl Business{
         // Init
         self.send_message_to_worker(InitRequest::GetDefaultOutputDevice);
         self.send_message_to_worker(InitRequest::GetOutputDevicesList);
-
+        self.send_message_to_worker(InitRequest::GetPlaybackStreamList);
+        self.send_message_to_worker(InitRequest::GetClientsUsingOutputList);
         while let Ok(message) = self.receiver.recv(){
             match message {
                 MailBox::Request(gateway_request) => self.handle_gateway_message(gateway_request),
@@ -76,6 +88,34 @@ impl Business{
         let (request_id,gw_request) = (gateway_request.request_id,gateway_request.request);
         match gw_request {
             Request::Output(request) => self.handle_output_request(request_id,request),
+            Request::Playback(request) => self.handle_playback_request(request_id,request),
+        }
+    }
+
+    fn handle_playback_request(&mut self, request_id: RequestId, request: crate::playback_stream::protocol::Request) {
+        type Request = crate::playback_stream::protocol::Request;
+        const BASE: u32 =  0x10000;
+        match request {
+            Request::GetPlaybacks => {
+                                    // println!("HA");
+
+                let list: Vec<PlaybackStreamInfo> = self.playbacks.values().map(|playback_stream|{
+                    let base = BASE as f32;
+                    let avg_vol = playback_stream.volume.avg().0 as f32;
+                    let app_name = if let Some (client) = self.clients.get(&playback_stream.client){client.name.clone()} else{"".to_string()};
+                    let sink_name = if let Some (device) = self.output_devices.get(&playback_stream.sink){device.alias.clone()} else{"".to_string()};
+                    PlaybackStreamInfo::new(
+                        playback_stream.index,
+                        playback_stream.mute,
+                        playback_stream.name.clone(),
+                        avg_vol/base,
+                        app_name,
+                        playback_stream.sink,
+                        sink_name
+                    )
+                }).collect();
+                self.send_message_to_gateway(Reply{request_id,response: Response::GetPlaybackList(list)});
+            }
         }
     }
 
@@ -90,6 +130,17 @@ impl Business{
                     self.output_devices.insert(device.index, device);
                 }
             },
+            InitResponse::ListClientUsingOutput(list) => {
+                for client in list{
+                    self.clients.insert(client.index,client);
+                }
+            }
+            InitResponse::ListPlaybackStream(list) => {
+                for playback in list{
+                    self.playbacks.insert(playback.index,playback);
+                }
+
+            }
         }
     }
 
@@ -97,9 +148,41 @@ impl Business{
     fn handle_event(&mut self, event: Event){
         match event{
             Event::Output(output_event) => self.handle_output_event(output_event),
+            Event::Client(client_event) => self.handle_client_event(client_event),
+            Event::PlaybackStream(playback_stream_event) =>  self.handle_playback_stream_event(playback_stream_event),
         }
     }
 
+    fn handle_playback_stream_event(&mut self, event: playback_stream::Event){
+        match event{
+            playback_stream::Event::Added(pblist) => {
+                                                println!("add playback");
+
+                for playbacks in pblist{
+                    self.playbacks.insert(playbacks.index, playbacks);
+                }
+            },
+            playback_stream::Event::Remove(index) => {
+                println!("remove playback");
+                self.playbacks.remove(&index);
+            }
+        }
+    }
+
+    fn handle_client_event(&mut self, event: client::Event){
+        match event {
+            client::Event::Added(clients) => {
+                                println!("add clients");
+
+                for client in clients{
+                    self.clients.insert(client.index, client);
+                }
+            },
+            client::Event::Remove(index) => {
+                                println!("remove clients");
+                self.clients.remove(&index);},
+        }
+    }   
 
     fn handle_output_event(&mut self, output_event: output::runtime::Event){
         type Event = output::runtime::Event;
