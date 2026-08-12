@@ -73,6 +73,14 @@ Endpacket with '\n'
 | OUTPUT_ADDED           | 0x15   | `DeviceInfo`    |
 | OUTPUT_DEFAULT_CHANGED | 0x16   | `u32 output_id` |
 
+## PLAYBACK EVENT
+| Event                  | Opcode | Payload                 |
+| ---------------------- | ------ | ----------------------- |
+| PLAYBACK_UPDATED       | 0x32   | `PlaybackStreamInfo`    |
+| PLAYBACK_REMOVED       | 0x33   | `u32 playback_id`       |
+| PLAYBACK_ADDED         | 0x34   | `PlaybackStreamInfo`    |
+
+
 # Structer
 ## DeviceInfo
 
@@ -97,5 +105,3 @@ Endpacket with '\n'
 | app_name_length| u16 | Length of the app_name field|
 | app_name    | String | Name app (client)|
 | device_index       | u32    | |
-| device_name_length| u16 | Length of the device_name field|
-| device_name    | String | Name device (not real name) that human can read|

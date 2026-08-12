@@ -62,15 +62,17 @@ pub enum Message{
 
 
 pub enum EventMessage{
-    OUTPUT(Event)
+    Ouput(Event),
+    Playback(playback_stream::protocol::Event),
 }
 
 impl Encode for EventMessage{
     fn encode(&self,buf:&mut Vec<u8>) {
         match self {
-            EventMessage::OUTPUT(event) => {
+            EventMessage::Ouput(event) => {
                 event.encode(buf);
             }
+            EventMessage::Playback(event) => {event.encode(buf);}
         }
     }
 }

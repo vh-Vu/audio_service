@@ -321,6 +321,24 @@ impl RealWorker{
                 });
                 self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::AppOperation(op));
             },
+            Event::PlaybackChanged(index) => {
+                let sender = self.business.clone();
+                let callback = move|message:Vec<PlaybackStream>|{
+                    RealWorker::send_message_to_business(&sender, playback_stream::playback_stream::Event::Update(message));
+                };
+                let mut list: Vec<PlaybackStream> = Vec::new();
+                let op = self.context.borrow_mut().introspect().get_sink_input_info(index, move |res| {
+                    match res {
+                        ListResult::Item(item) => list.push(item.into()),
+                        ListResult::End =>{
+                            let final_list = std::mem::take(&mut list);
+                            callback(final_list)
+                        },
+                        _ => {}   
+                    }
+                });
+                self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::AppOperation(op));
+            }
         }
     }
 

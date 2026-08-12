@@ -33,6 +33,7 @@ impl<'a> From<&'a SinkInputInfo<'a>> for PlaybackStream {
 pub enum Event{
     Remove(IndexDevice),
     Added(Vec<PlaybackStream>),
+    Update(Vec<PlaybackStream>)
 }
 
 

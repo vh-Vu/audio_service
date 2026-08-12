@@ -64,7 +64,7 @@ impl Watcher {
                             match op {
                                 Operation::New => Watcher::send_message_to_worker(wk_sender, write_worker_pipe, Event::PlaybackAdded(index)),
                                 Operation::Removed =>    { let _ = bus_sender.send(playback_stream::playback_stream::Event::Remove(index).into());}
-                                _ => {},
+                                _ => {Watcher::send_message_to_worker(wk_sender, write_worker_pipe, Event::PlaybackChanged(index))},
 
                             }
                         }

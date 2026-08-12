@@ -20,6 +20,7 @@ pub enum Event{
     Output(OutputEvent),
     ClientAdded(IndexClient),
     PlaybackAdded(IndexPlaybackStream),
+    PlaybackChanged(IndexPlaybackStream),
 }
 
 impl From<Event> for worker::MailBox {

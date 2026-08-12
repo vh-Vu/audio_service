@@ -22,3 +22,6 @@ pub const SET_PLAYBACKS_UNMUTE: u8 = 0x23;
 pub const SET_PLAYBACKS_VOLUME: u8 = 0x24;
 
 pub const LIST_PLAYBACKS: u8 = 0x31;
+pub const PLAYBACK_UPDATED: u8 = 0x32;
+pub const PLAYBACK_REMOVED: u8 = 0x33;
+pub const PLAYBACK_ADDED: u8 = 0x34;

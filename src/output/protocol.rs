@@ -28,7 +28,7 @@ impl From<Event> for gateway::MailBox {
     fn from(event: Event) -> Self {
         gateway::MailBox::Business(
             Message::Event(
-            EventMessage::OUTPUT(
+            EventMessage::Ouput(
                 event
             ))
         )

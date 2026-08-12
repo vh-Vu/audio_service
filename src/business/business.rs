@@ -4,11 +4,9 @@ use std::os::fd::RawFd;
 use crate::gateway::gateway::{self};
 use crate::playback_stream::playback_stream::{self,IndexPlaybackStream,PlaybackStream};
 use crate::playback_stream::protocol::PlaybackStreamInfo;
-// use crate::playback_stream;
 use crate::{RequestId};
 use crate::worker::worker;
 use crate::output::output::{DeviceInfo,IndexDevice};
-use nix::libc::sock_filter;
 use nix::unistd::{write};
 use std::collections::HashMap;
 use crate::output;
@@ -38,8 +36,7 @@ pub struct Business{
     output_devices: HashMap<IndexDevice,DeviceInfo>,
     default_output_device_index: IndexDevice,
     clients: HashMap<IndexClient,Client>,
-    playbacks: HashMap<IndexPlaybackStream,PlaybackStream>,
-    // sinks_input: H
+    pub playbacks: HashMap<IndexPlaybackStream,PlaybackStream>,
 }
 
 
@@ -70,6 +67,7 @@ impl Business{
         self.send_message_to_worker(InitRequest::GetOutputDevicesList);
         self.send_message_to_worker(InitRequest::GetPlaybackStreamList);
         self.send_message_to_worker(InitRequest::GetClientsUsingOutputList);
+
         while let Ok(message) = self.receiver.recv(){
             match message {
                 MailBox::Request(gateway_request) => self.handle_gateway_message(gateway_request),
@@ -94,25 +92,12 @@ impl Business{
 
     fn handle_playback_request(&mut self, request_id: RequestId, request: crate::playback_stream::protocol::Request) {
         type Request = crate::playback_stream::protocol::Request;
-        const BASE: u32 =  0x10000;
         match request {
             Request::GetPlaybacks => {
-                                    // println!("HA");
 
                 let list: Vec<PlaybackStreamInfo> = self.playbacks.values().map(|playback_stream|{
-                    let base = BASE as f32;
-                    let avg_vol = playback_stream.volume.avg().0 as f32;
                     let app_name = if let Some (client) = self.clients.get(&playback_stream.client){client.name.clone()} else{"".to_string()};
-                    let sink_name = if let Some (device) = self.output_devices.get(&playback_stream.sink){device.alias.clone()} else{"".to_string()};
-                    PlaybackStreamInfo::new(
-                        playback_stream.index,
-                        playback_stream.mute,
-                        playback_stream.name.clone(),
-                        avg_vol/base,
-                        app_name,
-                        playback_stream.sink,
-                        sink_name
-                    )
+                    PlaybackStreamInfo::from(playback_stream,app_name)
                 }).collect();
                 self.send_message_to_gateway(Reply{request_id,response: Response::GetPlaybackList(list)});
             }
@@ -156,15 +141,42 @@ impl Business{
     fn handle_playback_stream_event(&mut self, event: playback_stream::Event){
         match event{
             playback_stream::Event::Added(pblist) => {
-                                                println!("add playback");
-
-                for playbacks in pblist{
-                    self.playbacks.insert(playbacks.index, playbacks);
+                for playback in pblist{
+                    let app_name = if let Some (client) = self.clients.get(&playback.client){client.name.clone()} else{"".to_string()};
+                    let playback_info = PlaybackStreamInfo::from(&playback, app_name);
+                    self.send_message_to_gateway(crate::playback_stream::protocol::Event::Added(playback_info));
+                    self.playbacks.insert(playback.index, playback);
                 }
             },
             playback_stream::Event::Remove(index) => {
-                println!("remove playback");
+                self.send_message_to_gateway(crate::playback_stream::protocol::Event::Removed(index));
                 self.playbacks.remove(&index);
+
+            },
+            playback_stream::Event::Update(pblist) => {
+                for playback in pblist{
+                    let index = playback.index;
+                    let playback_state: &PlaybackStream = self.playbacks.get(&index).unwrap();
+                    let vol_change = {
+                        let channels = playback.volume.len() as usize;
+                        let vol_per_channel = playback.volume.get();
+                        let vol_per_channel_s = playback_state.volume.get();
+                        let mut decision = false;
+                        for i in 0..channels{
+                            if vol_per_channel[i].0 != vol_per_channel_s[i].0{
+                                decision =  true;
+                                break;
+                            }
+                        }
+                        decision
+                    };
+                    if playback_state.mute != playback.mute || playback_state.sink != playback.sink || vol_change || playback.name != playback_state.name{
+                        let app_name = if let Some (client) = self.clients.get(&playback.client){client.name.clone()} else{"".to_string()};
+                        let playback_info = PlaybackStreamInfo::from(&playback, app_name);
+                        self.send_message_to_gateway(crate::playback_stream::protocol::Event::Updated(playback_info));
+                        self.playbacks.insert(index, playback);
+                    }
+                }
             }
         }
     }
@@ -172,14 +184,11 @@ impl Business{
     fn handle_client_event(&mut self, event: client::Event){
         match event {
             client::Event::Added(clients) => {
-                                println!("add clients");
-
                 for client in clients{
                     self.clients.insert(client.index, client);
                 }
             },
             client::Event::Remove(index) => {
-                                println!("remove clients");
                 self.clients.remove(&index);},
         }
     }   
