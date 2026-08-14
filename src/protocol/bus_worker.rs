@@ -3,7 +3,7 @@ use crate::client::client::Client;
 use crate::playback_stream::playback_stream::PlaybackStream;
 use crate::worker::worker::{self};
 use crate::business::business::{self};
-use crate::output::output::{DeviceInfo};
+use crate::output::output::{Device};
 use crate::output;
 use crate::RequestId;
 
@@ -23,7 +23,7 @@ impl From<InitRequest> for worker::MailBox  {
 
 pub enum InitResponse{
     DefaultOutputName(String),
-    ListOutputDevices(Vec<DeviceInfo>),
+    ListOutputDevices(Vec<Device>),
     ListClientUsingOutput(Vec<Client>),
     ListPlaybackStream(Vec<PlaybackStream>),
 }

@@ -18,7 +18,7 @@ use crate::playback_stream::playback_stream::PlaybackStream;
 use crate::protocol::bus_worker::*;
 use crate::client::client;
 use crate::{RequestId, output, playback_stream};
-use crate::output::output::{DeviceInfo, IndexDevice};
+use crate::output::output::{Device, IndexDevice};
 use crate::protocol::watcher_worker::*;
 pub enum MailBox{
     InitRequest(InitRequest),
@@ -358,7 +358,7 @@ impl RealWorker{
                 });
             },
             OutputEvent::Changed(index_device) => {
-                self.get_output_device_by_index(index_device,move|device_info: DeviceInfo|{
+                self.get_output_device_by_index(index_device,move|device_info: Device|{
                     RealWorker::send_message_to_business(&sender, Event::OUTPUT_CHANGED(device_info));
                 });
             },
@@ -404,9 +404,9 @@ impl RealWorker{
 
 
     fn get_list_output_device<F>(&self, callback: F)
-    where F: Fn(Vec<DeviceInfo>) + 'static,
+    where F: Fn(Vec<Device>) + 'static,
     {
-        let mut list_device: Vec<DeviceInfo> = Vec::new();
+        let mut list_device: Vec<Device> = Vec::new();
         let op = self.context.borrow_mut().introspect().get_sink_info_list(move |sinks|{
             match sinks{
                 ListResult::Item(item) => {
@@ -424,7 +424,7 @@ impl RealWorker{
 
     
     fn get_output_device_by_index<F>(&self, index: IndexDevice, callback: F)
-    where F: Fn(DeviceInfo) + 'static
+    where F: Fn(Device) + 'static
     {
         let op = self.context.borrow_mut().introspect().get_sink_info_by_index(index,move |sink|{
             if let ListResult::Item(item) = sink{

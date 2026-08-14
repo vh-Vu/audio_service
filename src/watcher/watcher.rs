@@ -1,6 +1,5 @@
 use std::sync::mpsc::Sender;
 use std::os::fd::RawFd;    
-use libpulse_binding::context::subscribe::Facility::Client;
 use pulsectl::Handler;
 use libpulse_binding::context::subscribe::{Facility, Operation,InterestMaskSet};
 use nix::unistd::write; 

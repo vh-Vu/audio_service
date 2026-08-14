@@ -67,10 +67,10 @@ impl Decode for Event{
     fn decode(buf: &[u8], offset: usize) -> Self{
         match buf[0]{
             opcode::OUTPUT_ADDED => {
-                Event::ADDED( DeviceInfo::decode(buf,0))
+                Event::ADDED( DeviceInfo::decode(buf,offset))
             },
             opcode::OUTPUT_UPDATED => {
-                Event::UPDATED( DeviceInfo::decode(buf,0))
+                Event::UPDATED( DeviceInfo::decode(buf,offset))
             },
             opcode::OUTPUT_REMOVED => Event::REMOVED(
                 u32::from_be_bytes(buf[1..5].try_into().unwrap())
@@ -118,7 +118,7 @@ impl Decode for DeviceInfo{
 
 
 impl DeviceInfo {
-    pub fn from(device: &super::output::DeviceInfo) -> Self{
+    pub fn from(device: &super::output::Device) -> Self{
         let base = device.base.0 as f32;
         let avg_vol = device.volume.avg().0 as f32;
         crate::output::protocol::DeviceInfo{

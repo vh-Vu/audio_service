@@ -1,6 +1,6 @@
 use libpulse_binding::context::introspect::ClientInfo;
 
-use crate::{business::business, client::client::Event::Added};
+use crate::{business::business};
 
 pub type IndexClient = u32;
 
@@ -14,11 +14,6 @@ pub struct Client{
     pub name: String,
 }
 
-impl Client {
-    pub fn new(index: IndexClient, name: String) -> Self{
-        Self { index, name }
-    }
-}
 
 
 impl<'a> From<& 'a ClientInfo <'a>> for Client {

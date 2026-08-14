@@ -9,10 +9,8 @@ use crate::output::{self};
 use crate::business::business::{self};
 use crate::protocol::opcode;
 use crate::protocol::encode::Encode;
-const CLIENT_LIMITS: usize = 10;
 const SOCKET_PATH: &str = "/tmp/simple_audio_service.sock";
 use base64::{engine::general_purpose, Engine as _};
-use nix::libc::SELFMAG;
 use thiserror::Error;
 use crate::protocol::gw_bus::*;
 

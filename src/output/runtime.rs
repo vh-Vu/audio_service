@@ -1,12 +1,12 @@
 use libpulse_binding::volume::ChannelVolumes;
 
-use super::output::{IndexDevice,DeviceInfo};
+use super::output::{IndexDevice,Device};
 use crate::protocol::bus_worker;
 pub enum Event{
     REMOVED(IndexDevice),
-    OUTPUT_CHANGED(DeviceInfo),
+    OUTPUT_CHANGED(Device),
     DEFAULT_CHANGED(String),
-    ADDED(DeviceInfo)
+    ADDED(Device)
 }
 
 
