@@ -98,5 +98,8 @@ impl Encode for PlaybackStreamInfo{
 
 #[derive(Debug)]
 pub enum Request{
-    GetPlaybacks
+    GetPlaybacks,
+    SetVolume(IndexPlaybackStream,f32),
+    SetMute(IndexPlaybackStream),
+    SetUnMute(IndexPlaybackStream),
 }

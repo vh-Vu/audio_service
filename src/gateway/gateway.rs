@@ -132,8 +132,6 @@ impl Gateway{
                     list.into_iter().for_each(|playback_stream_info| playback_stream_info.encode(&mut self.buffer));
                 }
             }
-                    // println!("HA");
-
             let message = &self.encode_message().into_bytes();
             if let Some(stream) = self.clients_unix_stream.get_mut(&client_id){
                 write_message(stream,message);
@@ -256,6 +254,19 @@ fn parse_request(buf: Vec<u8>) -> Result<(ClientRequestId,Request),ListernerErr>
             Request::Output(output::protocol::Request::SetVolume(index,vol))
         },
         opcode::GET_PLAYBACKS => Request::Playback(playback_stream::protocol::Request::GetPlaybacks),
+        opcode::SET_PLAYBACKS_VOLUME => {
+            let index = u32::from_be_bytes(buf[9..13].try_into().unwrap());
+            let vol = f32::from_be_bytes(buf[13..17].try_into().unwrap());
+            Request::Playback(playback_stream::protocol::Request::SetVolume(index,vol))
+        },
+        opcode::SET_PLAYBACKS_MUTE => {
+            let index = u32::from_be_bytes(buf[9..13].try_into().unwrap());
+            Request::Playback(playback_stream::protocol::Request::SetMute(index))
+        }
+        opcode::SET_PLAYBACKS_UNMUTE => {
+            let index = u32::from_be_bytes(buf[9..13].try_into().unwrap());
+            Request::Playback(playback_stream::protocol::Request::SetUnMute(index))
+        }
         _ => return Err(ListernerErr::WrongMessage),
     };
 

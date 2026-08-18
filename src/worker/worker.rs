@@ -212,10 +212,36 @@ impl RealWorker{
         let request = req.request;
         match request {
             Request::Output(output_req) => self.handle_output_request(req.request_id,output_req),
+            Request::Playback(playback_req) => self.handle_playback_request(req.request_id,playback_req),
         }
     } 
 
+    fn handle_playback_request(&self, req_id: RequestId, output_req: playback_stream::runtime::Request){
+        type Request =  playback_stream::runtime::Request;
+        let sender = self.business.clone();
 
+        let request_callback = |sender: &Rc<RefCell<Sender<business::MailBox>>>,req_id,res| {
+            RealWorker::send_message_to_business(sender, Reply::new(req_id,res))
+        };
+        let op = match output_req {
+            Request::SetVolume(index,volume ) => {
+                self.context.borrow_mut().introspect().set_sink_input_volume(index,&volume,Some(Box::new(move |res| {
+                    request_callback(&sender,req_id,res)
+                })))
+            },
+            Request::SetMute(index) => {
+                self.context.borrow_mut().introspect().set_sink_input_mute(index,true,Some(Box::new(move |res| {
+                    request_callback(&sender,req_id,res)
+                })))
+            },
+            Request::SetUnMute(index) => {
+                self.context.borrow_mut().introspect().set_sink_input_mute(index,false,Some(Box::new(move |res| {
+                    request_callback(&sender,req_id,res)
+                })))
+            },
+        };
+        self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::RequestOperation(op));
+    }
 
     fn handle_output_request(&self, req_id: RequestId, output_req: output::runtime::Request){
         let sender = self.business.clone();

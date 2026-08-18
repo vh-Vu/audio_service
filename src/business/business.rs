@@ -32,13 +32,13 @@ pub struct Business{
     receiver: Receiver<MailBox>,
     gateway: Sender<gateway::MailBox>,
     write_worker_pipe: RawFd,
-    output_devices: HashMap<IndexDevice,Device>,
+    pub output_devices: HashMap<IndexDevice,Device>,
     clients: HashMap<IndexClient,Client>,
     playbacks: HashMap<IndexPlaybackStream,PlaybackStream>,
-    output: OutputBus,
+    pub output: OutputBus,
 }
 
-const BUS_REQUEST: RequestId = u64::MAX;
+pub const BUS_REQUEST: RequestId = u64::MAX;
 
 impl Business{
     pub fn new(
@@ -72,12 +72,12 @@ impl Business{
                 MailBox::Request(gateway_request) => self.handle_gateway_message(gateway_request),
                 MailBox::InitResponse(response ) => self.handle_init_response(response),
                 MailBox::Event(event) => self.handle_event(event),
-                MailBox::Reply(reply) => self.handle_output_reply(reply),
+                MailBox::Reply(reply) => self.handle_reply(reply),
             }
         }
     }
 
-    fn handle_output_reply(&self, output_reply: bus_worker::Reply){
+    fn handle_reply(&self, output_reply: bus_worker::Reply){
         let accept = output_reply.appcept;
         if output_reply.request_id != BUS_REQUEST{
             self.send_message_to_gateway(Reply{request_id: output_reply.request_id, response: if accept {Response::OK} else {Response::Error("Cannot exc".to_string())}});
@@ -93,6 +93,12 @@ impl Business{
 
     fn handle_playback_request(&mut self, request_id: RequestId, request: crate::playback_stream::protocol::Request) {
         type Request = crate::playback_stream::protocol::Request;
+        type BusinessRequest = bus_worker::BusinessRequest;
+
+        let reply_ok = |request_id|  self.send_message_to_gateway(Reply{request_id,response: Response::OK});
+        let reply_playback_doesnt_exist = |request_id|  self.send_message_to_gateway(Reply{request_id,response: Response::Error("Playback doesn’t exist".to_string())});
+        let transport_request = |request_id, request| self.send_message_to_worker( BusinessRequest::new(request_id,request));
+
         match request {
             Request::GetPlaybacks => {
 
@@ -101,6 +107,57 @@ impl Business{
                     PlaybackStreamInfo::from(playback_stream,app_name)
                 }).collect();
                 self.send_message_to_gateway(Reply{request_id,response: Response::GetPlaybackList(list)});
+            },
+            Request::SetMute(index) => {
+                if let Some(pb) = self.playbacks.get(&index){
+                    if pb.mute {
+                        reply_ok(request_id)
+                    }else{
+                        transport_request(request_id,crate::playback_stream::runtime::Request::SetMute(index).into());
+                    }
+                }
+                else{
+                    reply_playback_doesnt_exist(request_id);
+                }
+            },
+            Request::SetUnMute(index) => {
+                if let Some(pb) = self.playbacks.get(&index){
+                    if !pb.mute {
+                        reply_ok(request_id)
+                    }else{
+                        transport_request(request_id,crate::playback_stream::runtime::Request::SetUnMute(index).into());
+                    }
+                }
+                else{
+                    reply_playback_doesnt_exist(request_id);
+                }
+            }
+            Request::SetVolume(index,vol ) => {
+                const BASE: u32 =  0x10000;
+
+                if let Some(pb) = self.playbacks.get(&index){
+                    // pb.volume
+                    let base = BASE as f32;
+                    let len = pb.volume.len() as usize;
+                    let mut pa_volume = libpulse_sys::volume::pa_cvolume{
+                        channels: pb.volume.len(),
+                        values: [0; libpulse_sys::sample::PA_CHANNELS_MAX as usize],
+                    };
+                    let mut is_diff = false; 
+                    for i in 0..len{
+                        pa_volume.values[i]=(base*vol) as u32;
+                        if pa_volume.values[i] != pb.volume.get()[i].0{
+                            is_diff = true;
+                        } 
+                    }
+                    if is_diff{
+                        transport_request(request_id,crate::playback_stream::runtime::Request::SetVolume(index,pa_volume.into()).into());
+                    }else{
+                        reply_ok(request_id);
+                    }
+                }else{
+                    reply_playback_doesnt_exist(request_id);
+                }
             }
         }
     }
@@ -194,119 +251,15 @@ impl Business{
         }
     }   
 
-    fn handle_output_event(&mut self, output_event: output::runtime::Event){
-        type Event = output::runtime::Event;
-        match output_event{
-            Event::REMOVED(index_device) => {
-                self.output_devices.remove(&index_device);
-                self.output.remove(index_device);
-                self.send_message_to_gateway(output::protocol::Event::REMOVED(index_device));
-
-            },
-            Event::DEFAULT_CHANGED(name) => {
-                match self.output.is_default_device_change(name.as_bytes()){
-                    Some(is_change) => {
-                        if is_change {
-                            self.output.set_default_output_device(name);
-                            self.output.sync_default_device();
-                            let index_device = self.output.get_default_device_index();
-                            self.send_message_to_gateway(output::protocol::Event::DEFAULT_CHANGED(index_device));
-                        }
-                    },
-                    None => {
-                        self.send_message_to_worker( bus_worker::BusinessRequest::new(BUS_REQUEST,output::runtime::Request::SetDefault(name).into()));
-                    } 
-                }
-            },
-            Event::ADDED(device) |  Event::OUTPUT_CHANGED(device)=> {
-                match self.output.is_device_change(&device){
-                    Some(is_change) => {
-                        if is_change{
-                            let device_info =  output::protocol::DeviceInfo::from(&device);
-                            self.output.add_device(device);
-                            self.send_message_to_gateway(output::protocol::Event::UPDATED(device_info));
-                        }
-                    },
-                    None => {
-                        let device_info =  output::protocol::DeviceInfo::from(&device);
-                        self.output.add_device(device);
-                        self.send_message_to_gateway(output::protocol::Event::ADDED(device_info));
-                    }
-                }
-            }
-        }
-    }
+    
 
 
-    fn handle_output_request(&mut self,request_id: RequestId, request: output::protocol::Request){
-        type Request = output::protocol::Request;
-        type BusinessRequest = bus_worker::BusinessRequest;
-        let reply_ok = |request_id|  self.send_message_to_gateway(Reply{request_id,response: Response::OK});
-        let reply_device_doesnt_exist = |request_id|  self.send_message_to_gateway(Reply{request_id,response: Response::Error("Device doesn’t exist".to_string())});
-        let transport_request = |request_id, request| self.send_message_to_worker( BusinessRequest::new(request_id,request));
-
-        match request {
-            Request::GetDefaultIndex => {
-                let index_device = self.output.get_default_device_index();
-                self.send_message_to_gateway(Reply{request_id,response: Response::GetDefaultIndex(index_device)})
-            },
-            Request::GetListDevices => {
-                let list = self.output.get_list_devices(); 
-                self.send_message_to_gateway(Reply{request_id,response: Response::GetOutputDevicesList(list)});
-
-            },
-            Request::SetDefault(index_device) => {
-                if index_device == self.output.get_default_device_index(){
-                    reply_ok(request_id);
-                    return
-                }
-                match self.output.get_device_name_by_index(index_device) {
-                    Some(name) => transport_request(request_id,output::runtime::Request::SetDefault(name).into()),
-                    None => reply_device_doesnt_exist(request_id)
-                }
-            },
-            Request::SetMute(index_device) =>{
-                match self.output.is_device_mute(index_device){
-                    Some(is_mute) => {
-                        if is_mute {reply_ok(request_id)} else {transport_request(request_id,output::runtime::Request::SetMute(index_device).into())};
-                    },
-                    None =>  reply_device_doesnt_exist(request_id),
-                }             
-            },
-            Request::SetUnMute(index_device) => {
-                match self.output.is_device_mute(index_device){
-                    Some(is_mute) => {
-                        if !is_mute {reply_ok(request_id)} else {transport_request(request_id,output::runtime::Request::SetUnmute(index_device).into())};
-                    },
-                    None =>  reply_device_doesnt_exist(request_id),
-                }
-            },
-
-            Request::SetVolume(index_device,vol ) =>{
-                match self.output.create_volume_base_on_device_index(index_device,vol){
-                    None => reply_device_doesnt_exist(request_id),
-                    Some(device) => {
-                        if let Some (is_change) = self.output.is_device_change(&device){
-                            if is_change{
-                                transport_request(request_id,output::runtime::Request::SetVolume(index_device,device.volume).into())
-                            }else{
-                                reply_ok(request_id)
-                            }
-                        }
-                    }
-                }
-            },
-           
-        };
-    } 
-
-
-    fn send_message_to_gateway<T>(&self, message: T) 
+    pub fn send_message_to_gateway<T>(&self, message: T) 
         where T: Into<gateway::MailBox>,{
         let _ = self.gateway.send(message.into());    
     }
 
-    fn send_message_to_worker <T> (&self, req: T)
+    pub fn send_message_to_worker <T> (&self, req: T)
     where T: Into<worker::MailBox>,
     {
         let _ =  self.worker.send(req.into());

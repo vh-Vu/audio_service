@@ -4,7 +4,7 @@ use crate::playback_stream::playback_stream::PlaybackStream;
 use crate::worker::worker::{self};
 use crate::business::business::{self};
 use crate::output::output::{Device};
-use crate::output;
+use crate::{output, playback_stream};
 use crate::RequestId;
 
 pub enum InitRequest{
@@ -64,7 +64,8 @@ impl BusinessRequest{
     }
 }
 pub enum Request {
-    Output(output::runtime::Request)
+    Output(output::runtime::Request),
+    Playback(playback_stream::runtime::Request),
 }
 
 
