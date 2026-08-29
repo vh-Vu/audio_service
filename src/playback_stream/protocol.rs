@@ -102,4 +102,5 @@ pub enum Request{
     SetVolume(IndexPlaybackStream,f32),
     SetMute(IndexPlaybackStream),
     SetUnMute(IndexPlaybackStream),
+    MovePlayback(IndexPlaybackStream,IndexDevice)
 }

@@ -254,18 +254,29 @@ fn parse_request(buf: Vec<u8>) -> Result<(ClientRequestId,Request),ListernerErr>
             Request::Output(output::protocol::Request::SetVolume(index,vol))
         },
         opcode::GET_PLAYBACKS => Request::Playback(playback_stream::protocol::Request::GetPlaybacks),
-        opcode::SET_PLAYBACKS_VOLUME => {
+        opcode::SET_PLAYBACK_VOLUME => {
             let index = u32::from_be_bytes(buf[9..13].try_into().unwrap());
             let vol = f32::from_be_bytes(buf[13..17].try_into().unwrap());
             Request::Playback(playback_stream::protocol::Request::SetVolume(index,vol))
         },
-        opcode::SET_PLAYBACKS_MUTE => {
+        opcode::SET_PLAYBACK_MUTE => {
             let index = u32::from_be_bytes(buf[9..13].try_into().unwrap());
             Request::Playback(playback_stream::protocol::Request::SetMute(index))
         }
-        opcode::SET_PLAYBACKS_UNMUTE => {
+        opcode::SET_PLAYBACK_UNMUTE => {
             let index = u32::from_be_bytes(buf[9..13].try_into().unwrap());
             Request::Playback(playback_stream::protocol::Request::SetUnMute(index))
+        }
+        opcode::MOVE_PLAYBACK => {
+            let index = u32::from_be_bytes(buf[9..13].try_into().unwrap());
+            let index_device = u32::from_be_bytes(buf[13..17].try_into().unwrap());
+            Request::Playback(playback_stream::protocol::Request::MovePlayback(index, index_device))
+        },
+        opcode::SUBSCRIBE_VU => {
+            Request::RecordStream(true)
+        }
+        opcode::UNSUBSCRIBE_VU => {
+            Request::RecordStream(false)
         }
         _ => return Err(ListernerErr::WrongMessage),
     };

@@ -41,9 +41,16 @@ Endpacket with '\n'
 | Request            | Opcode | Payload                       | Description               |
 | ------------------ | :----: | ----------------------------- | ------------------------- |
 | GET_PLAYBACKS      |  0x21  | None                          |     |
+| SET_PLAYBACK_MUTE  |  0x22  | `u32 playback_id`             |     |
+| SET_PLAYBACK_UNMUTE|  0x23  | `u32 playback_id`             |     |
+| SET_PLAYBACK_VOLUME|  0x24  | `u32 playback_id`, `f32 volume` |     |
+| MOVE_PLAYBACK      |  0x25  | `u32 playback_id`, `u32 output_id` |     |
 
-
-
+## VU SUBSCRIBE
+| Request            | Opcode | Payload                       | Description               |
+| ------------------ | :----: | ----------------------------- | ------------------------- |
+| SUBSCRIBE_VU       |  0x81  | None                          |     |
+| UNSUBSCRIBE_VU     |  0x82  | None                          |     |
 # RESPONSE
 ## Header
 | Opcode  | Client Request ID | Payload |
@@ -80,6 +87,10 @@ Endpacket with '\n'
 | PLAYBACK_REMOVED       | 0x33   | `u32 playback_id`       |
 | PLAYBACK_ADDED         | 0x34   | `PlaybackStreamInfo`    |
 
+## VU EVENT
+| Event                  | Opcode | Payload                 |
+| ---------------------- | ------ | ----------------------- |
+| STREAM_VU_UPDATED      | 0x83   | `u8 type stream, u32 output_id, f32 vu_meter`    |
 
 # Structer
 ## DeviceInfo

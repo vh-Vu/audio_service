@@ -20,6 +20,7 @@ impl Encode for IndexDevice{
     }
 }
 
+#[derive(Debug)]
 pub struct Device{
     pub name: String,
     pub index: IndexDevice,

@@ -7,8 +7,10 @@ mod output;
 mod protocol;
 mod playback_stream;
 mod client;
+mod audio_backend;
 use std::thread;
 use std::sync::mpsc::channel;
+use crate::audio_backend::audio_backend::audio_backend::AudioBackend;
 use crate::watcher::watcher::Watcher;
 use crate::{gateway::gateway::*, worker::worker::Worker};
 use crate::business::business::*;
@@ -29,16 +31,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (tx_worker,rx_worker) = channel::<worker::worker::MailBox>();
     
     let tx_bus_clone = tx_bus.clone();
-    thread::spawn(move|| {
-        let worker = Worker::new(rx_worker, read_pipe, tx_bus_clone);
-        worker.run();
+    // thread::spawn(move|| {
+    //     let worker = Worker::new(rx_worker, read_pipe, tx_bus_clone);
+    //     worker.run();
+    // });
+    // let tx_worker_clone = tx_worker.clone();
+    // let tx_bus_clone = tx_bus.clone();
+
+    // thread::spawn(move|| {
+    //     let watcher = Watcher::new(tx_bus, tx_worker_clone, write_pipe);
+    //     watcher.run();
+    // });
+
+    let (tx_be,rx_be) = channel::<audio_backend::audio_backend::MailBox>();
+    let tx_audio_be = tx_be.clone();
+    thread::spawn(move || {
+        AudioBackend::run(tx_bus_clone, tx_be, rx_be,write_pipe, read_pipe);
     });
-    let tx_worker_clone = tx_worker.clone();
-    thread::spawn(move|| {
-        let watcher = Watcher::new(tx_bus, tx_worker_clone, write_pipe);
-        watcher.run();
-    });
-    let mut business = Business::new(tx_worker,rx_bus, tx_gw,write_pipe);
+    let mut business = Business::new(rx_bus, tx_gw, tx_audio_be, write_pipe);
     business.run();
     Ok(())
 }

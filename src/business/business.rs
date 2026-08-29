@@ -5,13 +5,12 @@ use crate::business::output::OutputBus;
 use crate::gateway::gateway::{self};
 use crate::playback_stream::playback_stream::{self,IndexPlaybackStream,PlaybackStream};
 use crate::playback_stream::protocol::PlaybackStreamInfo;
-use crate::{RequestId};
-use crate::worker::worker;
+use crate::{RequestId, audio_backend::audio_backend};
 use crate::output::output::{Device,IndexDevice};
 use nix::unistd::{write};
 use std::collections::HashMap;
 use crate::output;
-use crate::protocol::bus_worker::{self,InitRequest,InitResponse};
+use crate::protocol::bus_worker::{self,InitRequest,InitResponse, MonitorRequest};
 use crate::protocol::gw_bus::*;
 use crate::client::client::{self, IndexClient,Client};
 pub enum MailBox{
@@ -25,47 +24,61 @@ pub enum Event{
     Output(output::runtime::Event),
     Client(client::Event),
     PlaybackStream(playback_stream::Event),
+    VU(u8,u32,f32),
 }
 
 pub struct Business{
-    worker: Sender<worker::MailBox>,
+    // worker: Sender<worker::MailBox>,
+    // write_worker_pipe: RawFd,
+    audio_backend: Sender<audio_backend::MailBox>,
+    write_audio_backend_pipe: RawFd,
     receiver: Receiver<MailBox>,
     gateway: Sender<gateway::MailBox>,
-    write_worker_pipe: RawFd,
-    pub output_devices: HashMap<IndexDevice,Device>,
+    // pub output_devices: HashMap<IndexDevice,Device>,
     clients: HashMap<IndexClient,Client>,
-    playbacks: HashMap<IndexPlaybackStream,PlaybackStream>,
+    pub playbacks: HashMap<IndexPlaybackStream,PlaybackStream>,
     pub output: OutputBus,
+    pub subscribe_stream: bool,
 }
 
 pub const BUS_REQUEST: RequestId = u64::MAX;
 
 impl Business{
     pub fn new(
-        worker: Sender<worker::MailBox>,
+        // worker: Sender<worker::MailBox>,
         receiver: Receiver<MailBox>,
         gateway: Sender<gateway::MailBox>,
-        write_worker_pipe: RawFd,
+        // write_worker_pipe: RawFd,
+        audio_backend: Sender<audio_backend::MailBox>,
+        write_audio_backend_pipe: RawFd,
     ) -> Self{
         Self{
-            worker,
+            // worker,
             receiver,
             gateway,
-            write_worker_pipe,
-            output_devices: HashMap::new(),
+            // write_worker_pipe,
+            // output_devices: HashMap::new(),
             clients: HashMap::new(),
             playbacks: HashMap::new(),
-            output: OutputBus::default()
+            output: OutputBus::default(),
+            audio_backend,
+            write_audio_backend_pipe,
+            subscribe_stream: false,
         }
     }
 
 
     pub fn run(&mut self){
         // Init
-        self.send_message_to_worker(InitRequest::GetOutputDevicesList);
-        self.send_message_to_worker(InitRequest::GetDefaultOutputDevice);
-        self.send_message_to_worker(InitRequest::GetPlaybackStreamList);
-        self.send_message_to_worker(InitRequest::GetClientsUsingOutputList);
+        // self.send_message_to_worker(InitRequest::GetOutputDevicesList);
+        // self.send_message_to_worker(InitRequest::GetDefaultOutputDevice);
+        // self.send_message_to_worker(InitRequest::GetPlaybackStreamList);
+        // self.send_message_to_worker(InitRequest::GetClientsUsingOutputList);
+
+        self.send_message_to_audio_backend(InitRequest::GetOutputDevicesList);
+        self.send_message_to_audio_backend(InitRequest::GetDefaultOutputDevice);
+        self.send_message_to_audio_backend(InitRequest::GetPlaybackStreamList);
+        self.send_message_to_audio_backend(InitRequest::GetClientsUsingOutputList);
 
         while let Ok(message) = self.receiver.recv(){
             match message {
@@ -88,16 +101,30 @@ impl Business{
         match gw_request {
             Request::Output(request) => self.handle_output_request(request_id,request),
             Request::Playback(request) => self.handle_playback_request(request_id,request),
+            Request::RecordStream(req) =>  self.handle_record_stream_request(req),
         }
     }
-
+    
+    fn handle_record_stream_request(&mut self, req: bool){
+        self.subscribe_stream = req;
+        if req{
+            let list_outputs = self.output.get_list_outputs();
+            self.send_message_to_audio_backend(MonitorRequest::SubscribeOutputs(list_outputs));
+            let list_playbacks = self.playbacks.values().map(|playback| playback.index).collect();
+            self.send_message_to_audio_backend(MonitorRequest::SubscribePlaybacks(list_playbacks));
+        }else{
+            self.send_message_to_audio_backend(MonitorRequest::UnSubscribeStreams);
+        }
+    }
     fn handle_playback_request(&mut self, request_id: RequestId, request: crate::playback_stream::protocol::Request) {
         type Request = crate::playback_stream::protocol::Request;
         type BusinessRequest = bus_worker::BusinessRequest;
 
         let reply_ok = |request_id|  self.send_message_to_gateway(Reply{request_id,response: Response::OK});
         let reply_playback_doesnt_exist = |request_id|  self.send_message_to_gateway(Reply{request_id,response: Response::Error("Playback doesn’t exist".to_string())});
-        let transport_request = |request_id, request| self.send_message_to_worker( BusinessRequest::new(request_id,request));
+        // let transport_request = |request_id, request| self.send_message_to_worker( BusinessRequest::new(request_id,request));
+
+        let transport_request = |request_id, request| self.send_message_to_audio_backend( BusinessRequest::new(request_id,request));
 
         match request {
             Request::GetPlaybacks => {
@@ -132,7 +159,7 @@ impl Business{
                     reply_playback_doesnt_exist(request_id);
                 }
             }
-            Request::SetVolume(index,vol ) => {
+            Request::SetVolume(index,vol) => {
                 const BASE: u32 =  0x10000;
 
                 if let Some(pb) = self.playbacks.get(&index){
@@ -156,6 +183,18 @@ impl Business{
                         reply_ok(request_id);
                     }
                 }else{
+                    reply_playback_doesnt_exist(request_id);
+                }
+            }
+            Request::MovePlayback(index_playback,index_device ) => {
+                if let Some(pb) = self.playbacks.get(&index_playback){
+                    if pb.sink == index_device{
+                        reply_ok(request_id)
+                    }else{
+                        transport_request(request_id,crate::playback_stream::runtime::Request::MovePlayback(index_playback,index_device).into());
+                    }
+                }
+                else{
                     reply_playback_doesnt_exist(request_id);
                 }
             }
@@ -191,6 +230,9 @@ impl Business{
             Event::Output(output_event) => self.handle_output_event(output_event),
             Event::Client(client_event) => self.handle_client_event(client_event),
             Event::PlaybackStream(playback_stream_event) =>  self.handle_playback_stream_event(playback_stream_event),
+            Event::VU(types,index_stream , peak_vol) => {
+                self.send_message_to_gateway(crate::protocol::gw_bus::EventMessage::VU(types,index_stream,peak_vol));
+            },
         }
     }
 
@@ -201,13 +243,20 @@ impl Business{
                     let app_name = if let Some (client) = self.clients.get(&playback.client){client.name.clone()} else{"".to_string()};
                     let playback_info = PlaybackStreamInfo::from(&playback, app_name);
                     self.send_message_to_gateway(crate::playback_stream::protocol::Event::Added(playback_info));
-                    self.playbacks.insert(playback.index, playback);
+                    let index_playback = playback.index;
+                    self.playbacks.insert(index_playback, playback);
+                    if self.subscribe_stream{
+                        self.send_message_to_audio_backend(MonitorRequest::SubscribePlayback(index_playback));
+                    }
                 }
             },
             playback_stream::Event::Remove(index) => {
                 self.send_message_to_gateway(crate::playback_stream::protocol::Event::Removed(index));
                 self.playbacks.remove(&index);
-
+                //UnSubscribeStream
+                if self.subscribe_stream{
+                    self.send_message_to_audio_backend(MonitorRequest::UnSubscribeStream(index));
+                }
             },
             playback_stream::Event::Update(pblist) => {
                 for playback in pblist{
@@ -259,11 +308,18 @@ impl Business{
         let _ = self.gateway.send(message.into());    
     }
 
-    pub fn send_message_to_worker <T> (&self, req: T)
-    where T: Into<worker::MailBox>,
+    // pub fn send_message_to_worker <T> (&self, req: T)
+    // where T: Into<worker::MailBox>,
+    // {
+    //     let _ =  self.worker.send(req.into());
+    //     let _ = write(self.write_worker_pipe,&[1]);
+    // }
+
+    pub fn send_message_to_audio_backend<T> (&self, req: T)
+    where T: Into<audio_backend::MailBox>,
     {
-        let _ =  self.worker.send(req.into());
-        let _ = write(self.write_worker_pipe,&[1]);
+        let _ =  self.audio_backend.send(req.into());
+        let _ = write(self.write_audio_backend_pipe,&[1]);
     }
 }
 

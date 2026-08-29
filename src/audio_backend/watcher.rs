@@ -1,0 +1,66 @@
+use std::sync::mpsc::Sender;
+use std::os::fd::RawFd;    
+use libpulse_binding::context::subscribe::{Facility, Operation,InterestMaskSet};
+use nix::unistd::write; 
+
+use crate::{business::business};
+use crate::{client, output, playback_stream};
+use crate::protocol::watcher_worker::*;
+use super::audio_backend;
+
+
+use libpulse_binding::context::Context;
+
+pub fn register(context: &mut Context,bus_sender: Sender<business::MailBox>, wk_sender: Sender<audio_backend::MailBox>, write_pipe: RawFd,){
+    context.set_subscribe_callback(Some(Box::new(
+        move | facility: Option<Facility>, operation: Option<Operation>, index: u32| -> () {
+            let wk_sender = wk_sender.clone();
+            match facility{
+                Some(Facility::Sink) => {
+                    if let Some(op) = operation{
+                        match op {
+                            Operation::Removed => {
+                                let _ = bus_sender.send(output::runtime::Event::REMOVED(index).into());
+                            },
+                            Operation::New =>  send_message_to_worker(wk_sender,write_pipe,OutputEvent::Added(index)),
+                            Operation::Changed => send_message_to_worker(wk_sender, write_pipe, OutputEvent::Changed(index)),
+                        }
+                    } 
+                    
+                },
+                Some(Facility::Server) => send_message_to_worker(wk_sender,write_pipe,OutputEvent::DefaultChanged),
+                Some(Facility::Client) => {
+                    if let Some(op) = operation{
+                        match op {
+                            Operation::New =>  send_message_to_worker(wk_sender, write_pipe, Event::ClientAdded(index)),
+                            Operation::Removed =>   { let _ = bus_sender.send(client::client::Event::Remove(index).into());}
+                                _ => {},
+                        }
+                    }
+                }
+                Some(Facility::SinkInput) => {
+                    if let Some(op) = operation{
+                        match op {
+                            Operation::New => send_message_to_worker(wk_sender, write_pipe, Event::PlaybackAdded(index)),
+                            Operation::Removed =>   { let _ = bus_sender.send(playback_stream::playback_stream::Event::Remove(index).into());}
+                            _ => send_message_to_worker(wk_sender, write_pipe, Event::PlaybackChanged(index)),
+
+                        }
+                    }
+                }
+                _ => {}
+            } 
+        }
+
+    )));
+    let mask = InterestMaskSet::SINK| InterestMaskSet::SERVER | InterestMaskSet::CLIENT | InterestMaskSet::SINK_INPUT ;
+    context.subscribe(mask, |_| {});
+}
+
+
+fn send_message_to_worker<T>(sender: Sender<audio_backend::MailBox>, write_worker_pipe:RawFd, message: T)
+where T: Into<audio_backend::MailBox>
+{
+    let _ = sender.send(message.into());
+    let _ = write(write_worker_pipe,&[1]);
+}

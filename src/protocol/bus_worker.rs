@@ -1,10 +1,10 @@
 
 use crate::client::client::Client;
-use crate::playback_stream::playback_stream::PlaybackStream;
+use crate::playback_stream::playback_stream::{IndexPlaybackStream, PlaybackStream};
 use crate::worker::worker::{self};
 use crate::business::business::{self};
-use crate::output::output::{Device};
-use crate::{output, playback_stream};
+use crate::output::output::{Device, IndexDevice};
+use crate::{audio_backend::audio_backend, output, playback_stream};
 use crate::RequestId;
 
 pub enum InitRequest{
@@ -17,6 +17,12 @@ pub enum InitRequest{
 impl From<InitRequest> for worker::MailBox  {
     fn from(req: InitRequest) -> Self {
         worker::MailBox::InitRequest(req)
+    }
+}
+
+impl From<InitRequest> for audio_backend::MailBox  {
+    fn from(req: InitRequest) -> Self {
+        audio_backend::MailBox::InitRequest(req)
     }
 }
 
@@ -72,5 +78,26 @@ pub enum Request {
 impl From<BusinessRequest> for worker::MailBox{
     fn from(req: BusinessRequest) -> Self {
         worker::MailBox::Business(req)
+    }
+}
+
+impl From<BusinessRequest> for audio_backend::MailBox{
+    fn from(req: BusinessRequest) -> Self {
+        audio_backend::MailBox::Business(req)
+    }
+}
+
+pub enum MonitorRequest{
+    SubscribeOutputs(Vec<(IndexDevice,String)>),
+    SubscribePlaybacks(Vec<IndexPlaybackStream>),
+    SubscribePlayback(IndexPlaybackStream),
+    SubscribeOutput((IndexDevice,String)),
+    UnSubscribeStream(u32),
+    UnSubscribeStreams,
+}
+
+impl From<MonitorRequest> for audio_backend::MailBox{
+    fn from(req: MonitorRequest) -> Self {
+        audio_backend::MailBox::Monitor(req)
     }
 }

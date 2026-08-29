@@ -1,4 +1,5 @@
 use crate::output::output::{IndexDevice};
+use crate::protocol::opcode;
 use crate::{output, playback_stream};
 use crate::output::protocol::{Event};
 use crate::RequestId;
@@ -12,7 +13,8 @@ use crate::business::business;
 #[derive(Debug)]
 pub enum Request{
     Output(output::protocol::Request),
-    Playback(playback_stream::protocol::Request)
+    Playback(playback_stream::protocol::Request),
+    RecordStream(bool),
 }
 
 
@@ -64,6 +66,7 @@ pub enum Message{
 pub enum EventMessage{
     Ouput(Event),
     Playback(playback_stream::protocol::Event),
+    VU(u8,u32,f32),
 }
 
 impl Encode for EventMessage{
@@ -73,6 +76,19 @@ impl Encode for EventMessage{
                 event.encode(buf);
             }
             EventMessage::Playback(event) => {event.encode(buf);}
+            EventMessage::VU(type_stream,index_stream ,peak_vol ) => {
+                buf.push(opcode::STREAM_VU_UPDATED);
+                buf.push(*type_stream);
+                buf.extend_from_slice(&(*index_stream).to_be_bytes());
+                buf.extend_from_slice(&(*peak_vol).to_be_bytes());
+            }
         }
+    }
+}
+
+
+impl From<EventMessage> for gateway::MailBox{
+    fn from(event: EventMessage) -> Self {
+        gateway::MailBox::Business(Message::Event(event))
     }
 }

@@ -1,13 +1,14 @@
+use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 use std::cell::{RefCell};
 use std::sync::mpsc::{Receiver, Sender};
 use std::os::fd::RawFd;
 use std::os::fd::AsRawFd;
+use libpulse_binding::stream::{PeekResult, Stream};
 use nix::unistd::read; 
 use libpulse_binding::mainloop::standard::{Mainloop as StandardMainloop, IterateResult};
 use libpulse_binding::mainloop::api::Mainloop;
 use libpulse_binding::context::{Context, State as ContextState,FlagSet};
-use libpulse_binding::context::subscribe::{Facility, InterestMaskSet};
 use libpulse_binding::operation::Operation;
 use libpulse_binding::context::introspect::{ClientInfo, ServerInfo, SinkInfo, SinkInputInfo};
 use libpulse_binding::callbacks::ListResult;
@@ -20,6 +21,8 @@ use crate::client::client;
 use crate::{RequestId, output, playback_stream};
 use crate::output::output::{Device, IndexDevice};
 use crate::protocol::watcher_worker::*;
+use libpulse_binding::context::subscribe::{Facility,InterestMaskSet};
+
 pub enum MailBox{
     InitRequest(InitRequest),
     Event(Event),
@@ -51,7 +54,7 @@ impl Worker{
         let mut mainloop = StandardMainloop::new().unwrap();
         let mut context = Context::new(&mainloop, "audio_service_worker").unwrap();
 
-        
+       
         context.connect(None, FlagSet::NOFLAGS, None).unwrap();
         
         loop {
@@ -62,16 +65,11 @@ impl Worker{
                 _ => {}
             }
         }
-                let mark = InterestMaskSet::SINK;
-        context.subscribe(mark, |_| {});
-        
-       
         let context = Rc::new(RefCell::new(context));
         // let context_inner = context.clone();
         let keep_operations_callback_alive: Rc<RefCell<Vec<KeepOperationAlive>>> = Rc::new(RefCell::new(Vec::new()));
         // let sender = self.business.clone();
-        let real_worker = RealWorker::new(self.business, self.receiver, context.clone(),
-        keep_operations_callback_alive.clone());
+        let mut real_worker = RealWorker::new(self.business, self.receiver, context.clone(),keep_operations_callback_alive.clone());
         // let keep_operations_callback_alive_inner = keep_operations_callback_alive.clone();
         // context.borrow_mut().set_subscribe_callback(Some(Box::new(
         //     move |f,o,_i| {
@@ -82,6 +80,7 @@ impl Worker{
         //         let callback = move |name|{
         //             let _ = s.send( Event::DEFAULT_CHANGED(name).into());
         //         } ;
+                
         //         if let Some(ff) = f{
         //             match ff {
         //                 Facility::Sink => {
@@ -117,13 +116,18 @@ impl Worker{
         //                         }
         //                     }
         //                     // RealWorker::sen
-        //                 }   
+        //                 }
+        //                 Facility::SinkInput => {
+        //                     println!("from sinkinput")
+        //                 }
         //                 _ => {},
         //             }
         //         }
         //     }
         // )));
-
+        // let mask = InterestMaskSet::SINK_INPUT;
+        // context.borrow_mut().subscribe(mask, |_|{});
+        // let a = mainloop;
         let _io_event = mainloop.new_io_event(
             self.read_pipe.as_raw_fd(),
             libpulse_binding::mainloop::events::io::FlagSet::INPUT,
@@ -134,7 +138,7 @@ impl Worker{
                 real_worker.handle_pipe_event();
             })
         );
-
+        // io_event(&mut mainloop,self.read_pipe,self.receiver);
         loop{
             match  mainloop.iterate(true){
                 IterateResult::Err(_) => {},
@@ -148,8 +152,6 @@ impl Worker{
         }                
     }
 }
-
-
 
 
 enum KeepOperationAlive{
@@ -181,6 +183,9 @@ struct RealWorker{
     receiver: Receiver<MailBox>,
     context: Rc<RefCell<Context>>,
     keep_operations_callback_alive: Rc<RefCell<  Vec<KeepOperationAlive> >>,
+
+    keep_stream_alive: Vec<Stream>,
+    dd: bool
 }
 
 impl RealWorker{
@@ -194,10 +199,12 @@ impl RealWorker{
         Self { 
             business: Rc::new(RefCell::new(business)), 
             receiver, context, 
-            keep_operations_callback_alive
+            keep_operations_callback_alive,
+            keep_stream_alive: Vec::new(),
+            dd: false
         }
     }
-    fn handle_pipe_event(&self){
+    fn handle_pipe_event(&mut self){
         if let Ok(request) = self.receiver.recv(){
             match request {
                 MailBox::InitRequest(init_request) => self.handle_init_request(init_request),
@@ -208,7 +215,7 @@ impl RealWorker{
         
     }
 
-    fn handle_request(&self, req: BusinessRequest){
+    fn handle_request(&mut self, req: BusinessRequest){
         let request = req.request;
         match request {
             Request::Output(output_req) => self.handle_output_request(req.request_id,output_req),
@@ -216,7 +223,7 @@ impl RealWorker{
         }
     } 
 
-    fn handle_playback_request(&self, req_id: RequestId, output_req: playback_stream::runtime::Request){
+    fn handle_playback_request(&mut self, req_id: RequestId, output_req: playback_stream::runtime::Request){
         type Request =  playback_stream::runtime::Request;
         let sender = self.business.clone();
 
@@ -225,6 +232,75 @@ impl RealWorker{
         };
         let op = match output_req {
             Request::SetVolume(index,volume ) => {
+                let mut a = &mut self.context.borrow_mut();
+                if !self.dd {
+                    let spec = Spec {
+                        format: Format::F32le,
+                        rate: 2, // 30Hz: PulseAudio sẽ tính đỉnh và gửi dữ liệu 30 lần/giây
+                        channels: 2,
+                    };
+                    let mut stream = Stream::new( a, "My Peak Meter", &spec, None)
+                    .expect("Failed to create stream");
+                    use libpulse_binding::sample::{Spec,Format};
+                    // let mut s = Rc::new(RefCell::new(stream));
+                    // Dùng con trỏ thô trỏ vào stream để callback truy cập trực tiếp
+                    stream.set_monitor_stream(index);
+                    self.keep_stream_alive.push(stream);
+
+                    let pinned_stream = self.keep_stream_alive.last_mut().unwrap();
+                    // pinned_stream
+                    let stream_ptr: *mut Stream = pinned_stream;
+                    // let stream_ptr: *mut Stream = &mut stream;
+                    // 2. Callback xử lý Peak
+                    pinned_stream.set_read_callback(Some(Box::new(move |_length: usize| {
+                    let s = unsafe { &mut *stream_ptr };
+                    
+                    match s.peek() {
+                        Ok(PeekResult::Data(slice)) => {
+                            if slice.len() >= 4 {
+                                let bytes: [u8; 4] = slice[..4].try_into().unwrap();
+                                let peak_val = f32::from_le_bytes(bytes);
+                                let normalized_peak = peak_val.abs().clamp(0.0, 1.0);
+                                
+                                println!("peak : {:.4}", normalized_peak);
+                            }
+                            // BẮT BUỘC: Xóa dữ liệu vừa đọc khỏi buffer
+                            let _ = s.discard();
+                        }
+                        Ok(PeekResult::Hole(_)) => {
+                            // Drop cả Hole fragment để giải phóng buffer
+                            let _ = s.discard();
+                        }
+                        Ok(PeekResult::Empty) => {}
+                        Err(e) => {
+                            eprintln!("Lỗi peek: {:?}", e);
+                        }
+                    }
+                    })));
+                            use libpulse_binding::def::{BufferAttr};
+
+                    let attr = BufferAttr {
+                        maxlength: u32::MAX,
+                        tlength: u32::MAX,
+                        prebuf: u32::MAX,
+                        minreq: u32::MAX,
+                        fragsize: 4, // 4 bytes = 1 peak frame ở f32 mono
+                    };
+                    //         // 3. Gọi connect_record để THU DỮ LIỆU PEAK từ Tai nghe/Loa mặc định
+                    //         //alsa_output.usb-MOONDROP_MOONDROP_Dawn_Pro_MOONDROP_Dawn_Pro-00.pro-output-0
+                    pinned_stream.connect_record(
+                        None,
+                        // Some("bluez_output.E8_26_CF_50_25_5A.1.monitor"), // Truyền None nếu muốn PA tự chọn, hoặc tên monitor
+                        Some(&attr),                            // attr: để None dùng mặc định
+                        libpulse_binding::stream::FlagSet::PEAK_DETECT | libpulse_binding::stream::FlagSet::ADJUST_LATENCY, // flags: BẮT BUỘC CÓ PEAK_DETECT
+                    ).expect("Failed to connect record");
+
+
+                }else{
+                    self.keep_stream_alive.clear();
+                }
+                self.dd = !self.dd; 
+                
                 self.context.borrow_mut().introspect().set_sink_input_volume(index,&volume,Some(Box::new(move |res| {
                     request_callback(&sender,req_id,res)
                 })))
@@ -239,11 +315,16 @@ impl RealWorker{
                     request_callback(&sender,req_id,res)
                 })))
             },
+            Request::MovePlayback(index_pb,index_device ) => {
+                self.context.borrow_mut().introspect().move_sink_input_by_index(index_pb,index_device,Some(Box::new(move |res| {
+                    request_callback(&sender,req_id,res)
+                })))
+            },
         };
         self.keep_operations_callback_alive.borrow_mut().push(KeepOperationAlive::RequestOperation(op));
     }
 
-    fn handle_output_request(&self, req_id: RequestId, output_req: output::runtime::Request){
+    fn handle_output_request(&mut self, req_id: RequestId, output_req: output::runtime::Request){
         let sender = self.business.clone();
         type Reply = crate::protocol::bus_worker::Reply;
         let request_callback = |sender: &Rc<RefCell<Sender<business::MailBox>>>,req_id,res| {
@@ -252,9 +333,78 @@ impl RealWorker{
         type Request = output::runtime::Request;
         let op = match output_req {
             Request::SetDefault(name) => {
+                //
+                let spec = Spec {
+                    format: Format::F32le,
+                    rate: 4, // 30Hz: PulseAudio sẽ tính đỉnh và gửi dữ liệu 30 lần/giây
+                    channels: 2,
+                };
+                let stream = Stream::new(&mut self.context.borrow_mut(), "My Peak Meter", &spec, None)
+                .expect("Failed to create stream");
+                use libpulse_binding::sample::{Spec,Format};
+                // let mut s = Rc::new(RefCell::new(stream));
+                // Dùng con trỏ thô trỏ vào stream để callback truy cập trực tiếp
+                self.keep_stream_alive.push(stream);
+
+// 3. LẤY CON TRỎ TỪ TRONG VEC SAU ĐÓ MỚI SET CALLBACK
+                let pinned_stream = self.keep_stream_alive.last_mut().unwrap();
+                let stream_ptr: *mut Stream = pinned_stream;
+                // let stream_ptr: *mut Stream = &mut stream;
+                // 2. Callback xử lý Peak
+                pinned_stream.set_read_callback(Some(Box::new(move |_length: usize| {
+                let s = unsafe { &mut *stream_ptr };
+                
+                match s.peek() {
+                    Ok(PeekResult::Data(slice)) => {
+                        if slice.len() >= 4 {
+                            let bytes: [u8; 4] = slice[..4].try_into().unwrap();
+                            let peak_val = f32::from_le_bytes(bytes);
+                            let normalized_peak = peak_val.abs().clamp(0.0, 1.0);
+                            
+                            println!("peak : {:.4}", normalized_peak);
+                        }
+                        // BẮT BUỘC: Xóa dữ liệu vừa đọc khỏi buffer
+                        let _ = s.discard();
+                    }
+                    Ok(PeekResult::Hole(_)) => {
+                        // Drop cả Hole fragment để giải phóng buffer
+                        let _ = s.discard();
+                    }
+                    Ok(PeekResult::Empty) => {}
+                    Err(e) => {
+                        eprintln!("Lỗi peek: {:?}", e);
+                    }
+                }
+                })));
+                        use libpulse_binding::def::{BufferAttr};
+
+                let attr = BufferAttr {
+                    maxlength: u32::MAX,
+                    tlength: u32::MAX,
+                    prebuf: u32::MAX,
+                    minreq: u32::MAX,
+                    fragsize: 4, 
+                };
+                //         // 3. Gọi connect_record để THU DỮ LIỆU PEAK từ Tai nghe/Loa mặc định
+                //         //alsa_output.usb-MOONDROP_MOONDROP_Dawn_Pro_MOONDROP_Dawn_Pro-00.pro-output-0
+                let mut rr = name.clone();
+                rr += ".monitor";
+                println!("{}", rr);
+                pinned_stream.connect_record(
+                    Some ("alsa_output.usb-MOONDROP_MOONDROP_Dawn_Pro_MOONDROP_Dawn_Pro-00.pro-output-0.monitor"),
+                    // Some("bluez_output.E8_26_CF_50_25_5A.1.monitor"), // Truyền None nếu muốn PA tự chọn, hoặc tên monitor
+                    Some(&attr),                            // attr: để None dùng mặc định
+                    libpulse_binding::stream::FlagSet::PEAK_DETECT | libpulse_binding::stream::FlagSet::ADJUST_LATENCY, // flags: BẮT BUỘC CÓ PEAK_DETECT
+                ).expect("Failed to connect record");
+                // self.keep_stream_alive.push(stream);
+                // self.keep_pointer_alive.push(stream_ptr);
+                //
+                                println!("text");
+
                 self.context.borrow_mut().set_default_sink(name.as_str(), move |res| {
                     request_callback(&sender,req_id,res)
                 })
+
             },
             Request::SetMute(index ) => {
                 self.context.borrow_mut().introspect().set_sink_mute_by_index(index, true, 
@@ -267,6 +417,7 @@ impl RealWorker{
             )
             }
             Request::SetVolume(index,channels_volume) => {
+                
                 self.context.borrow_mut().introspect().set_sink_volume_by_index(index, &channels_volume, 
                     Some(Box::new(move |res | request_callback(&sender,req_id,res)))
                 )
@@ -288,7 +439,7 @@ impl RealWorker{
             InitRequest::GetOutputDevicesList => self.get_list_output_device(move|list|{
                 RealWorker::send_message_to_business(&sender, InitResponse::ListOutputDevices(list));
             }),
-            InitRequest::GetPlaybackStreamList => self.test(),
+            InitRequest::GetPlaybackStreamList => self.get_playback_streams_list(),
             InitRequest::GetClientsUsingOutputList => {
                 let callback = move|message:Vec<client::Client>|{
                     RealWorker::send_message_to_business(&sender, InitResponse::ListClientUsingOutput(message));
@@ -391,7 +542,7 @@ impl RealWorker{
         }
     }
 
-    fn test(&self){
+    fn get_playback_streams_list(&self){
         let mut list: Vec<PlaybackStream> = Vec::new();
         let sender = self.business.clone();
         let callback = move|message:Vec<PlaybackStream>|{
@@ -465,8 +616,68 @@ impl RealWorker{
     {
         let _ = sender.borrow().send(message.into());
     }
+    // fn listen
 }
 
 
 
 
+
+
+/*
+let spec = Spec {
+                    format: Format::F32le,
+                    rate: 5, // 30Hz: PulseAudio sẽ tính đỉnh và gửi dữ liệu 30 lần/giây
+                    channels: 2,
+        };
+        let mut stream = Stream::new(&mut context, "My Peak Meter", &spec, None)
+        .expect("Failed to create stream");
+        use libpulse_binding::sample::{Spec,Format};
+
+// Dùng con trỏ thô trỏ vào stream để callback truy cập trực tiếp
+        let stream_ptr: *mut Stream = &mut stream;
+
+        // 2. Callback xử lý Peak
+        stream.set_read_callback(Some(Box::new(move |_length: usize| {
+        let s = unsafe { &mut *stream_ptr };
+
+        match s.peek() {
+            Ok(PeekResult::Data(slice)) => {
+                if slice.len() >= 4 {
+                    let bytes: [u8; 4] = slice[..4].try_into().unwrap();
+                    let peak_val = f32::from_le_bytes(bytes);
+                    let normalized_peak = peak_val.abs().clamp(0.0, 1.0);
+                    
+                    println!("peak honor: {:.4}", normalized_peak);
+                }
+                // BẮT BUỘC: Xóa dữ liệu vừa đọc khỏi buffer
+                let _ = s.discard();
+            }
+            Ok(PeekResult::Hole(_)) => {
+                // Drop cả Hole fragment để giải phóng buffer
+                let _ = s.discard();
+            }
+            Ok(PeekResult::Empty) => {}
+            Err(e) => {
+                eprintln!("Lỗi peek: {:?}", e);
+            }
+        }
+        })));
+                use libpulse_binding::def::{BufferAttr};
+
+        let attr = BufferAttr {
+            maxlength: u32::MAX,
+            tlength: u32::MAX,
+            prebuf: u32::MAX,
+            minreq: u32::MAX,
+            fragsize: 4, // 4 bytes = 1 peak frame ở f32 mono
+        };
+//         // 3. Gọi connect_record để THU DỮ LIỆU PEAK từ Tai nghe/Loa mặc định
+//         //alsa_output.usb-MOONDROP_MOONDROP_Dawn_Pro_MOONDROP_Dawn_Pro-00.pro-output-0
+        stream.connect_record(
+            Some("bluez_output.E8_26_CF_50_25_5A.1.monitor"), // Truyền None nếu muốn PA tự chọn, hoặc tên monitor
+            Some(&attr),                            // attr: để None dùng mặc định
+            libpulse_binding::stream::FlagSet::PEAK_DETECT | libpulse_binding::stream::FlagSet::ADJUST_LATENCY, // flags: BẮT BUỘC CÓ PEAK_DETECT
+        ).expect("Failed to connect record"); 
+    
+    */
