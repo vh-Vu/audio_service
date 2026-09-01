@@ -4,7 +4,7 @@ use crate::protocol::decode::Decode;
 use crate::protocol::opcode;
 use crate::gateway::gateway::{self};
 use crate::protocol::gw_bus::{EventMessage,Message};
-#[derive(Debug)]
+#[derive(Debug,PartialEq)]
 
 pub enum Request{
     SetVolume(IndexDevice,f32),
@@ -101,12 +101,12 @@ impl Encode for DeviceInfo {
 
 impl Decode for DeviceInfo{
     fn decode(buf: &[u8],offset: usize) -> Self {
-        let index = u32::from_be_bytes(buf[offset+1..offset+5].try_into().unwrap());
-        let volume = f32::from_be_bytes(buf[offset+5..offset+9].try_into().unwrap());
-        let mute = buf[offset+9] != 0;
-        let len = u64::from_be_bytes(buf[offset+11..offset+13].try_into().unwrap()) as usize;
+        let index = u32::from_be_bytes(buf[offset..offset+4].try_into().unwrap());
+        let volume = f32::from_be_bytes(buf[offset+4..offset+8].try_into().unwrap());
+        let mute = buf[offset+8] != 0;
+        let len = u16::from_be_bytes(buf[offset+9..offset+11].try_into().unwrap()) as usize;
 
-        let name = String::from_utf8(buf[offset+13..offset+13 + len].to_vec()).unwrap();
+        let name = String::from_utf8(buf[offset+11..offset+11 + len].to_vec()).unwrap();
         DeviceInfo {
             index,
             volume,
@@ -142,16 +142,12 @@ mod tests {
             mute: false,
             name: "MOONDROP Dawn Pro".into(),
         };
- 
         let mut buf = Vec::new();
-        let add = Event::Added(device.clone());
-        add.encode(&mut buf);
-        let add_dc = Event::decode(&buf,0); 
-        assert_eq!(add, add_dc);
-        println!("{:?}",buf);
-        let dx = DeviceInfo::decode(&buf,0);
-        println!("{:?}",dx);
-        assert_eq!("MOONDROP Dawn Pro", dx.name.as_str());
-        
+        device.encode(&mut buf);
+        let device_decode:DeviceInfo = DeviceInfo::decode(&mut buf, 0);
+        assert_eq!(66, device_decode.index);
+        assert_eq!(0.35_f32,device_decode.volume);
+        assert_eq!(false,device_decode.mute);
+        assert_eq!("MOONDROP Dawn Pro",&device_decode.name);        
     }
 }

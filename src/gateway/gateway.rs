@@ -14,6 +14,7 @@ use base64::{engine::general_purpose, Engine as _};
 use thiserror::Error;
 use crate::protocol::gw_bus::*;
 
+#[derive(Debug)]
 pub enum MailBox{
     Business(Message),
     Client(ClientMessage),
@@ -27,7 +28,7 @@ struct PendingRequest{
     client_request_id: ClientRequestId,
 }
 
-
+#[derive(Debug)]
 pub enum ClientMessage{
     Connect(UnixStream),
     Request(ClientRequest),
@@ -177,19 +178,13 @@ impl Gateway{
         };
         write_half.write_all("OK\n".as_bytes()).ok();
         self.clients_unix_stream.insert(self.next_client_id,write_half);
-        self.change_connect_availble();
         spawn_client_listener(stream,self.next_client_id,self.sender.clone());
         self.next_client_id+=1;
 
     }
 
-    fn change_connect_availble(&self){
-       
-    }
-
     fn handle_client_disconnect(&mut self, client_id: ClientId){
         self.clients_unix_stream.remove(&client_id);
-        println!("Some one out");
     }
 
 
@@ -198,17 +193,14 @@ impl Gateway{
 
 fn socket_listener(listener: UnixListener, sender_to_gwm: Sender<MailBox>){
     thread::spawn(move|| {
-        let mut count = 0;
         while let Ok((stream, _)) = listener.accept() {
-            println!("--> Kết nối thứ: {}",count);
-            sender_to_gwm.send(stream.into()).ok();
-            count+=1;
+            let _ = sender_to_gwm.send(stream.into());
         }
     });
 }
 
 
-
+#[derive(Debug)]
 pub struct ClientRequest{
     pub client_id: ClientId,
     pub client_request_id: ClientRequestId,
@@ -228,48 +220,78 @@ impl From<ClientRequest> for MailBox{
 
 
 fn parse_request(buf: Vec<u8>) -> Result<(ClientRequestId,Request),ListernerErr>{
-    if buf.len() < 9 {return Err(ListernerErr::WrongMessage)}
+    let len = buf.len();
+    if len < 9 {return Err(ListernerErr::WrongMessage)}
+    fn read_u64(buf: &[u8], start: usize) -> Result<u64, ListernerErr> {
+        let slice = buf.get(start..start+8).ok_or(ListernerErr::WrongMessage)?;
+        let mut arr = [0u8; 8];
+        arr.copy_from_slice(slice);
+        Ok(u64::from_be_bytes(arr))
+    }
+    fn read_u32(buf: &[u8], start: usize) -> Result<u32, ListernerErr> {
+        let slice = buf.get(start..start+4).ok_or(ListernerErr::WrongMessage)?;
+        let mut arr = [0u8; 4];
+        arr.copy_from_slice(slice);
+        Ok(u32::from_be_bytes(arr))
+    }
+    fn read_f32(buf: &[u8], start: usize) -> Result<f32, ListernerErr> {
+        let slice = buf.get(start..start+4).ok_or(ListernerErr::WrongMessage)?;
+        let mut arr = [0u8; 4];
+        arr.copy_from_slice(slice);
+        Ok(f32::from_be_bytes(arr))
+    }
     let type_request = buf[0];
-    let client_request_id = u64::from_be_bytes(buf[1..9].try_into().unwrap());
-  
+    let client_request_id = read_u64(&buf,1)?;
+    
 
     let request = match type_request {
         opcode::GET_OUTPUTS => Request::Output(output::protocol::Request::GetListDevices),
         opcode::GET_DEFAULT_OUTPUT => Request::Output(output::protocol::Request::GetDefaultIndex),
         opcode::SET_OUTPUT_MUTE => {
-            let index = u32::from_be_bytes(buf[9..13].try_into().unwrap());
+            let index = read_u32(&buf, 9)?;
             Request::Output(output::protocol::Request::SetMute(index))
         }
         opcode::SET_OUTPUT_UNMUTE => {
-            let index = u32::from_be_bytes(buf[9..13].try_into().unwrap());
+            if len < 13 {return Err(ListernerErr::WrongMessage)}
+            let index = read_u32(&buf, 9)?;
+
             Request::Output(output::protocol::Request::SetUnMute(index))
         }
         opcode::SET_DEFAULT_OUTPUT => {
-            let index = u32::from_be_bytes(buf[9..13].try_into().unwrap());
+            if len < 13 {return Err(ListernerErr::WrongMessage)}
+            let index = read_u32(&buf, 9)?;
+
             Request::Output(output::protocol::Request::SetDefault(index))
         }
         opcode::SET_OUTPUT_VOLUME => {
-            let index = u32::from_be_bytes(buf[9..13].try_into().unwrap());
-            let vol = f32::from_be_bytes(buf[13..17].try_into().unwrap());
+            if len < 17 {return Err(ListernerErr::WrongMessage)}
+            let index = read_u32(&buf, 9)?;
+            let vol = read_f32(&buf, 13)?;
             Request::Output(output::protocol::Request::SetVolume(index,vol))
         },
         opcode::GET_PLAYBACKS => Request::Playback(playback_stream::protocol::Request::GetPlaybacks),
         opcode::SET_PLAYBACK_VOLUME => {
-            let index = u32::from_be_bytes(buf[9..13].try_into().unwrap());
-            let vol = f32::from_be_bytes(buf[13..17].try_into().unwrap());
+            if len < 17 {return Err(ListernerErr::WrongMessage)}
+
+            let index = read_u32(&buf, 9)?;
+            let vol = read_f32(&buf, 13)?;
             Request::Playback(playback_stream::protocol::Request::SetVolume(index,vol))
         },
         opcode::SET_PLAYBACK_MUTE => {
-            let index = u32::from_be_bytes(buf[9..13].try_into().unwrap());
+            if len < 13 {return Err(ListernerErr::WrongMessage)}
+            let index = read_u32(&buf, 9)?;
             Request::Playback(playback_stream::protocol::Request::SetMute(index))
         }
         opcode::SET_PLAYBACK_UNMUTE => {
-            let index = u32::from_be_bytes(buf[9..13].try_into().unwrap());
+            if len < 13 {return Err(ListernerErr::WrongMessage)}
+            let index = read_u32(&buf, 9)?;
             Request::Playback(playback_stream::protocol::Request::SetUnMute(index))
         }
         opcode::MOVE_PLAYBACK => {
-            let index = u32::from_be_bytes(buf[9..13].try_into().unwrap());
-            let index_device = u32::from_be_bytes(buf[13..17].try_into().unwrap());
+            if len < 17 {return Err(ListernerErr::WrongMessage)}
+
+            let index = read_u32(&buf, 9)?;
+            let index_device = read_u32(&buf, 13)?;
             Request::Playback(playback_stream::protocol::Request::MovePlayback(index, index_device))
         },
         opcode::SUBSCRIBE_VU => {
@@ -285,6 +307,151 @@ fn parse_request(buf: Vec<u8>) -> Result<(ClientRequestId,Request),ListernerErr>
     
 }
 
+
+
+#[cfg(test)]
+mod tests {
+    use crate::protocol::opcode;
+    use super::*;
+    const DUMMY_INDEX: u32 = 10101010;
+    const DUMMY_REQUEST: [u8;8] = [0;8];
+    const DUMMY_VOL: f32 = 0.01;
+    #[test]
+    fn test_parse_request_1() {
+        let mut buf = Vec::new();
+        buf.push(opcode::GET_OUTPUTS);
+        buf.extend_from_slice(&DUMMY_REQUEST);
+        let (red_id,res) = super::parse_request(buf).expect("Should parse seccessfully");
+        assert_eq!(red_id,0);
+        assert_eq!(res,Request::Output(output::protocol::Request::GetListDevices));
+    }
+
+    #[test]
+    fn test_parse_request_2() {
+        let mut buf = Vec::new();
+        buf.push(opcode::SET_DEFAULT_OUTPUT);
+        buf.extend_from_slice(&DUMMY_REQUEST);
+        buf.extend_from_slice(&DUMMY_INDEX.to_be_bytes());
+
+        let (red_id,res) = super::parse_request(buf).expect("Should parse seccessfully");
+        assert_eq!(red_id,0);
+        assert!(matches!(res,Request::Output(output::protocol::Request::SetDefault(_))));
+
+        match res {
+            Request::Output(output::protocol::Request::SetDefault(i)) => {
+                assert_eq!(i, DUMMY_INDEX);
+            }
+            other => panic!("unexpected request variant: {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_parse_request_3() {
+        let mut buf = Vec::new();
+        buf.push(opcode::SET_OUTPUT_VOLUME);
+        buf.extend_from_slice(&DUMMY_REQUEST);
+        buf.extend_from_slice(&DUMMY_INDEX.to_be_bytes());
+        buf.extend_from_slice(&(DUMMY_VOL).to_be_bytes());
+        let (red_id,res) = super::parse_request(buf).expect("Should parse seccessfully");
+        assert_eq!(red_id,0);
+        assert!(matches!(res,Request::Output(output::protocol::Request::SetVolume(_,_))));
+
+        match res {
+            Request::Output(output::protocol::Request::SetVolume(index,vol)) => {
+                assert_eq!(index, DUMMY_INDEX);
+                assert_eq!(vol, DUMMY_VOL);
+            }
+            other => panic!("unexpected request variant: {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_parse_request_4() {
+        let mut buf = Vec::new();
+        buf.push(opcode::MOVE_PLAYBACK);
+        let mut d: [u8;8] = [0;8];
+        d[7] = 12;
+        buf.extend_from_slice(&d);
+        buf.extend_from_slice(&DUMMY_INDEX.to_be_bytes());
+        buf.extend_from_slice(&(113_u32).to_be_bytes());
+        let (red_id,res) = super::parse_request(buf).expect("Should parse seccessfully");
+        assert_eq!(red_id,12);
+        assert!(matches!(res,Request::Playback(playback_stream::protocol::Request::MovePlayback(_, _))));
+
+        match res {
+            Request::Playback(playback_stream::protocol::Request::MovePlayback(index, index_device)) => {
+                assert_eq!(index,DUMMY_INDEX);
+                assert_eq!(index_device,113_u32);
+            }
+            other => panic!("unexpected request variant: {:?}", other),
+        }
+    }
+    
+    #[test]
+    fn test_parse_request_not_enought_len() {
+        let mut buf = Vec::new();
+        buf.push(opcode::GET_OUTPUTS);
+        buf.extend_from_slice(&DUMMY_REQUEST);
+        buf.pop();
+        let res = super::parse_request(buf);
+        assert!(matches!(res,Err(ListernerErr::WrongMessage)));
+    }
+
+    #[test]
+    fn test_parse_request_wrong_code() {
+        let mut buf = Vec::new();
+        buf.push(255);
+        buf.extend_from_slice(&DUMMY_REQUEST);
+        let res = super::parse_request(buf);
+        assert!(matches!(res,Err(ListernerErr::WrongMessage)));
+    }
+    use std::os::unix::net::UnixStream;
+    use std::io::Write;
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+    use base64::{engine::general_purpose};
+    #[test]
+    fn spawn_client_listener_receives_request_and_disconnect() {
+        let (reader_stream, mut writer_stream) = UnixStream::pair().expect("pair");
+
+        let (tx, rx) = channel::<MailBox>();
+
+        let client_id: ClientId = 7;
+
+        spawn_client_listener(reader_stream, client_id, tx);
+
+        let client_request_id: u64 = 42;
+        let index: u32 = 3;
+        let mut bin: Vec<u8> = Vec::new();
+        bin.push(opcode::SET_DEFAULT_OUTPUT);            
+        bin.extend_from_slice(&client_request_id.to_be_bytes());
+        bin.extend_from_slice(&index.to_be_bytes());
+
+        let encoded = general_purpose::STANDARD.encode(&bin);
+        writer_stream.write_all(encoded.as_bytes()).expect("write");
+        writer_stream.write_all(b"\n").expect("write newline");
+        writer_stream.flush().expect("flush");
+
+        let received = rx.recv_timeout(Duration::from_secs(1)).expect("should get a MailBox");
+        match received {
+            MailBox::Client(ClientMessage::Request(client_req)) => {
+                assert_eq!(client_req.client_id, client_id);
+                assert_eq!(client_req.client_request_id, client_request_id);
+            }
+            other => panic!("expected Client Request, got {:?}", other),
+        }
+
+        drop(writer_stream);
+
+        let after = rx.recv_timeout(Duration::from_secs(1)).expect("should get disconnect");
+        match after {
+            MailBox::Client(ClientMessage::Disconnect(did)) => {
+                assert_eq!(did, client_id);
+            }
+            other => panic!("expected Disconnect, got {:?}", other),
+        }
+    }
+}
 
 
 fn spawn_client_listener(reading_stream: UnixStream,client_id: ClientId,sender_to_gwm: Sender<MailBox>){

@@ -10,7 +10,7 @@ use crate::business::business;
 
 
 
-#[derive(Debug)]
+#[derive(Debug,PartialEq)]
 pub enum Request{
     Output(output::protocol::Request),
     Playback(playback_stream::protocol::Request),
@@ -36,6 +36,7 @@ impl  From <GatewayRequest> for business::MailBox{
     }
 }
 
+#[derive(Debug)]
 pub struct Reply{
     pub request_id: RequestId,
     pub response: Response,
@@ -56,13 +57,13 @@ impl From<Reply> for gateway::MailBox{
     }
 }
 
-
+#[derive(Debug)]
 pub enum Message{
     Reply(Reply),
     Event(EventMessage)
 }
 
-
+#[derive(Debug)]
 pub enum EventMessage{
     Ouput(Event),
     Playback(playback_stream::protocol::Event),

@@ -1,3 +1,4 @@
+use crate::protocol::decode::Decode;
 use crate::{output::output::IndexDevice, protocol::encode::Encode};
 use super::playback_stream::{IndexPlaybackStream,PlaybackStream};
 use crate::gateway::gateway;
@@ -41,6 +42,7 @@ impl PlaybackStreamInfo {
     }   
 }
 
+#[derive(Debug)]
 pub enum Event{
     Added(PlaybackStreamInfo),
     Removed(IndexPlaybackStream),
@@ -76,7 +78,17 @@ impl Encode for Event{
         }
     }
 }
-
+impl Decode for Event{
+    fn decode(buf: &[u8], offset: usize) -> Self {
+        let opcode = buf[0];
+        match opcode{
+            opcode::PLAYBACK_ADDED => {Event::Added(PlaybackStreamInfo::decode(buf,1))},
+            opcode::PLAYBACK_REMOVED => {Event::Removed( u32::from_be_bytes(buf[offset+1..offset+5].try_into().unwrap()))},
+            opcode::PLAYBACK_UPDATED => {Event::Updated(PlaybackStreamInfo::decode(buf,1))},
+            _ => Event::Removed(u32::MAX)
+        }
+    }
+}
 
 
 impl Encode for PlaybackStreamInfo{
@@ -95,8 +107,113 @@ impl Encode for PlaybackStreamInfo{
 }
 
 
+impl Decode for PlaybackStreamInfo{
+    fn decode(buf: &[u8], offset: usize) -> Self {
+        let index = u32::from_be_bytes(buf[offset..offset+4].try_into().unwrap());
+        let vol = f32::from_be_bytes(buf[offset+4..offset+8].try_into().unwrap());
+        let mute = buf[offset+8] != 0;
+        let len = u16::from_be_bytes(buf[offset+9..offset+11].try_into().unwrap()) as usize;
 
-#[derive(Debug)]
+        let name = String::from_utf8(buf[offset+11..offset+11 + len].to_vec()).unwrap();
+        let len = offset + 11 + len;
+        let app_len = u16::from_be_bytes(buf[len..len + 2].try_into().unwrap()) as usize;
+
+        let app_name = String::from_utf8(buf[len + 2 ..len + 2 + app_len].to_vec()).unwrap();
+        let len = len + 2 + app_len;
+        let device_index = u32::from_be_bytes(buf[len..len+4].try_into().unwrap());
+
+        PlaybackStreamInfo{
+            index,vol,mute,name,app_name,device_index
+        }
+        
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_decode_playback() {
+        let playback = PlaybackStreamInfo{
+            index: 123,
+            mute: false,
+            name: "Song".to_string(),
+            vol: 0.34,
+            app_name: "mpv".to_string(),
+            device_index: 118, 
+        }; 
+        let mut buf = Vec::new();
+        playback.encode(&mut buf);
+        let pb_decode = PlaybackStreamInfo::decode(&buf,0);
+        assert_eq!(pb_decode.index,123);
+        assert_eq!(pb_decode.device_index,118);
+        assert_eq!(pb_decode.mute,false);
+        assert_eq!(&pb_decode.name,"Song");
+        assert_eq!(&pb_decode.app_name,"mpv");
+    }
+    #[test]
+    fn encode_decode_playback_event() {
+        let playback = PlaybackStreamInfo{
+            index: 123,
+            mute: false,
+            name: "Nhạc Hội".to_string(),
+            vol: 0.34,
+            app_name: "mpv".to_string(),
+            device_index: 118, 
+        };
+        let mut buf = Vec::new();
+        let add_event = Event::Added(playback);
+        add_event.encode(&mut buf);
+        let decode_event= Event::decode(&buf, 0);
+        match decode_event {
+            Event::Added(pb_decode) => {
+                assert_eq!(pb_decode.index,123);
+                assert_eq!(pb_decode.device_index,118);
+                assert_eq!(pb_decode.mute,false);
+                assert_eq!(&pb_decode.name,"Nhạc Hội");
+                assert_eq!(&pb_decode.app_name,"mpv");
+            },
+            other => panic!("unexpected request variant: {:?}", other),
+        }
+
+        let playback = PlaybackStreamInfo{
+            index: 123,
+            mute: false,
+            name: "Song".to_string(),
+            vol: 0.34,
+            app_name: "mpv".to_string(),
+            device_index: 118, 
+        };
+        buf.clear();
+        let add_event = Event::Updated(playback);
+        add_event.encode(&mut buf);
+        let decode_event= Event::decode(&buf, 0);
+        match decode_event {
+            Event::Updated(pb_decode) => {
+                assert_eq!(pb_decode.index,123);
+                assert_eq!(pb_decode.device_index,118);
+                assert_eq!(pb_decode.mute,false);
+                assert_eq!(&pb_decode.name,"Song");
+                assert_eq!(&pb_decode.app_name,"mpv");
+            },
+            other => panic!("unexpected request variant: {:?}", other),
+        }
+        buf.clear();
+        let add_event = Event::Removed(1444);
+        add_event.encode(&mut buf);
+        let decode_event= Event::decode(&buf, 0);
+        match decode_event {
+            Event::Removed(index) => {
+                assert_eq!(index,1444);
+            },
+            other => panic!("unexpected request variant: {:?}", other),
+        }
+
+    }
+}
+
+#[derive(Debug,PartialEq)]
 pub enum Request{
     GetPlaybacks,
     SetVolume(IndexPlaybackStream,f32),
