@@ -28,7 +28,7 @@ struct PendingRequest{
 }
 
 
-enum ClientMessage{
+pub enum ClientMessage{
     Connect(UnixStream),
     Request(ClientRequest),
     Disconnect(ClientId),
@@ -209,7 +209,7 @@ fn socket_listener(listener: UnixListener, sender_to_gwm: Sender<MailBox>){
 
 
 
-struct ClientRequest{
+pub struct ClientRequest{
     pub client_id: ClientId,
     pub client_request_id: ClientRequestId,
     pub request: Request,

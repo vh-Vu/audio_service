@@ -18,10 +18,10 @@ pub enum Request{
 #[derive(Debug,PartialEq)]
 
 pub enum Event {
-    ADDED(DeviceInfo),
-    REMOVED(IndexDevice),
-    UPDATED(DeviceInfo),
-    DEFAULT_CHANGED(IndexDevice)
+    Added(DeviceInfo),
+    Removed(IndexDevice),
+    Updated(DeviceInfo),
+    DefaultChanged(IndexDevice)
 }
 
 impl From<Event> for gateway::MailBox {
@@ -42,19 +42,19 @@ impl From<Event> for gateway::MailBox {
 impl Encode for Event{
     fn encode(&self,buf:&mut Vec<u8>) {
         match self {
-            Event::ADDED(device_info) =>{
+            Event::Added(device_info) =>{
                 buf.push(opcode::OUTPUT_ADDED);
                 device_info.encode(buf);
             },
-            Event::REMOVED(index) =>{
+            Event::Removed(index) =>{
                 buf.push(opcode::OUTPUT_REMOVED);
                 buf.extend_from_slice(&index.to_be_bytes());
             },
-            Event::DEFAULT_CHANGED(index) => {
+            Event::DefaultChanged(index) => {
                 buf.push(opcode::OUTPUT_DEFAULT_CHANGED);
                 buf.extend(index.to_be_bytes());
             },
-            Event::UPDATED(device_info) =>{
+            Event::Updated(device_info) =>{
                 buf.push(opcode::OUTPUT_UPDATED);
                 device_info.encode(buf);
             }
@@ -67,15 +67,15 @@ impl Decode for Event{
     fn decode(buf: &[u8], offset: usize) -> Self{
         match buf[0]{
             opcode::OUTPUT_ADDED => {
-                Event::ADDED( DeviceInfo::decode(buf,offset))
+                Event::Added( DeviceInfo::decode(buf,offset))
             },
             opcode::OUTPUT_UPDATED => {
-                Event::UPDATED( DeviceInfo::decode(buf,offset))
+                Event::Updated( DeviceInfo::decode(buf,offset))
             },
-            opcode::OUTPUT_REMOVED => Event::REMOVED(
+            opcode::OUTPUT_REMOVED => Event::Removed(
                 u32::from_be_bytes(buf[1..5].try_into().unwrap())
             ),
-            _ =>  Event::DEFAULT_CHANGED(
+            _ =>  Event::DefaultChanged(
                 u32::from_be_bytes(buf[1..5].try_into().unwrap())
             )
         }
@@ -144,7 +144,7 @@ mod tests {
         };
  
         let mut buf = Vec::new();
-        let add = Event::ADDED(device.clone());
+        let add = Event::Added(device.clone());
         add.encode(&mut buf);
         let add_dc = Event::decode(&buf,0); 
         assert_eq!(add, add_dc);

@@ -1,8 +1,5 @@
-// use crate::{gateway::message::Request};
 mod gateway;
 mod business;
-mod worker;
-mod watcher;
 mod output;
 mod protocol;
 mod playback_stream;
@@ -11,8 +8,7 @@ mod audio_backend;
 use std::thread;
 use std::sync::mpsc::channel;
 use crate::audio_backend::audio_backend::audio_backend::AudioBackend;
-use crate::watcher::watcher::Watcher;
-use crate::{gateway::gateway::*, worker::worker::Worker};
+use crate::gateway::gateway::*;
 use crate::business::business::*;
 use nix::unistd::{pipe}; 
 
@@ -28,20 +24,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = gateway.run();
     });
     let ( read_pipe,write_pipe) = pipe().unwrap();
-    let (tx_worker,rx_worker) = channel::<worker::worker::MailBox>();
     
     let tx_bus_clone = tx_bus.clone();
-    // thread::spawn(move|| {
-    //     let worker = Worker::new(rx_worker, read_pipe, tx_bus_clone);
-    //     worker.run();
-    // });
-    // let tx_worker_clone = tx_worker.clone();
-    // let tx_bus_clone = tx_bus.clone();
-
-    // thread::spawn(move|| {
-    //     let watcher = Watcher::new(tx_bus, tx_worker_clone, write_pipe);
-    //     watcher.run();
-    // });
 
     let (tx_be,rx_be) = channel::<audio_backend::audio_backend::MailBox>();
     let tx_audio_be = tx_be.clone();

@@ -1,12 +1,12 @@
 use libpulse_binding::volume::ChannelVolumes;
 
 use super::output::{IndexDevice,Device};
-use crate::protocol::bus_worker;
+use crate::protocol::bus_abe;
 pub enum Event{
-    REMOVED(IndexDevice),
-    OUTPUT_CHANGED(Device),
-    DEFAULT_CHANGED(String),
-    ADDED(Device)
+    Removed(IndexDevice),
+    OutputChanged(Device),
+    DefaultChanged(String),
+    Added(Device)
 }
 
 
@@ -18,9 +18,9 @@ pub enum Request{
 }
 
 
-impl From<Request> for bus_worker::Request {
+impl From<Request> for bus_abe::Request {
     fn from(req: Request) -> Self {
-        bus_worker::Request::Output(req)
+        bus_abe::Request::Output(req)
     }
 }
 

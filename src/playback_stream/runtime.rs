@@ -1,6 +1,6 @@
 use super::playback_stream::IndexPlaybackStream;
 use libpulse_binding::volume::ChannelVolumes;
-use crate::{output::output::IndexDevice, protocol::bus_worker};
+use crate::{output::output::IndexDevice, protocol::bus_abe};
 
 pub enum Request{
     SetMute(IndexPlaybackStream),
@@ -10,9 +10,9 @@ pub enum Request{
 }
 
 
-impl From<Request> for bus_worker::Request {
+impl From<Request> for bus_abe::Request {
     fn from(req: Request) -> Self {
-        bus_worker::Request::Playback(req)
+        bus_abe::Request::Playback(req)
     }
 }
 
