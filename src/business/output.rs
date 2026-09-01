@@ -3,8 +3,7 @@ use crate::business::business::Business;
 use crate::output::output::{Device,IndexDevice,NO_DEVICE};
 use crate::output::protocol::DeviceInfo;
 use crate::output;
-use crate::playback_stream::playback_stream::IndexPlaybackStream;
-use crate::protocol::bus_worker::{self, MonitorRequest};
+use crate::protocol::bus_abe::{self, MonitorRequest};
 use crate::protocol::gw_bus::*;
 use crate::RequestId;
 
@@ -29,12 +28,11 @@ impl OutputBus {
     pub fn sync_default_device(&mut self){
         self.default_output_device_index = self.output_devices.values().find(|&device| device.name == self.default_output_device).unwrap().index;
     }
+
     pub fn get_default_device_index(&self) -> IndexDevice{
         self.default_output_device_index
     }
-    pub fn get_default_device_name(&self) -> &[u8]{
-        self.default_output_device.as_bytes()
-    }
+
     pub fn is_device_mute(&self, index_device: IndexDevice) -> Option<bool>{
         self.output_devices.get(&index_device).map(|d| d.mute)
     }
@@ -60,12 +58,15 @@ impl OutputBus {
             self.output_devices.values().find(|&d| d.name.as_bytes() == name).map(|_| true)
         }
     }
+
     pub fn get_device_name_by_index(&self, index_device: IndexDevice) -> Option<String>{
         self.output_devices.get(&index_device).map(|d| d.name.clone())
     }
+
     pub fn is_existed_device(&self, index_device: IndexDevice) -> bool{
         self.output_devices.contains_key(&index_device)
     }
+
     pub fn create_volume_base_on_device_index(&self, index_device: IndexDevice, vol: f32) -> Option<Device>{
         if let Some(device) = self.output_devices.get(&index_device){
             let base = device.base.0 as f32;
@@ -84,6 +85,7 @@ impl OutputBus {
             None
         }
     }
+    
     pub fn get_list_outputs(&self) -> Vec<(u32,String)>{
         self.output_devices.values().map(|device| (device.index,device.name.clone())).collect()
     }
@@ -100,37 +102,35 @@ impl Business {
     pub fn handle_output_event(&mut self, output_event: output::runtime::Event){
         type Event = output::runtime::Event;
         match output_event{
-            Event::REMOVED(index_device) => {
-                // self.output_devices.remove(&index_device);
+            Event::Removed(index_device) => {
                 self.output.remove(index_device);
-                self.send_message_to_gateway(output::protocol::Event::REMOVED(index_device));
+                self.send_message_to_gateway(output::protocol::Event::Removed(index_device));
                 if self.subscribe_stream{
                     self.send_message_to_audio_backend(MonitorRequest::UnSubscribeStream(index_device));
                 }
             },
-            Event::DEFAULT_CHANGED(name) => {
+            Event::DefaultChanged(name) => {
                 match self.output.is_default_device_change(name.as_bytes()){
                     Some(is_change) => {
                         if is_change {
                             self.output.set_default_output_device(name);
                             self.output.sync_default_device();
                             let index_device = self.output.get_default_device_index();
-                            self.send_message_to_gateway(output::protocol::Event::DEFAULT_CHANGED(index_device));
+                            self.send_message_to_gateway(output::protocol::Event::DefaultChanged(index_device));
                         }
                     },
                     None => {
-                        // self.send_message_to_worker( bus_worker::BusinessRequest::new(super::business::BUS_REQUEST,output::runtime::Request::SetDefault(name).into()));
-                        self.send_message_to_audio_backend( bus_worker::BusinessRequest::new(super::business::BUS_REQUEST,output::runtime::Request::SetDefault(name).into()));
+                        self.send_message_to_audio_backend( bus_abe::BusinessRequest::new(super::business::BUS_REQUEST,output::runtime::Request::SetDefault(name).into()));
                     } 
                 }
             },
-            Event::ADDED(device) |  Event::OUTPUT_CHANGED(device)=> {
+            Event::Added(device) |  Event::OutputChanged(device)=> {
                 match self.output.is_device_change(&device){
                     Some(is_change) => {
                         if is_change{
                             let device_info =  output::protocol::DeviceInfo::from(&device);
                             self.output.add_device(device);
-                            self.send_message_to_gateway(output::protocol::Event::UPDATED(device_info));
+                            self.send_message_to_gateway(output::protocol::Event::Updated(device_info));
                         }
                     },
                     None => {
@@ -138,7 +138,7 @@ impl Business {
                         let name = device.name.clone();
                         let device_info =  output::protocol::DeviceInfo::from(&device);
                         self.output.add_device(device);
-                        self.send_message_to_gateway(output::protocol::Event::ADDED(device_info));
+                        self.send_message_to_gateway(output::protocol::Event::Added(device_info));
                         self.send_message_to_audio_backend(MonitorRequest::SubscribeOutput((index_device,name)));
                     }
                 }
@@ -150,7 +150,8 @@ impl Business {
 
     pub fn handle_output_request(&mut self,request_id: RequestId, request: output::protocol::Request){
         type Request = output::protocol::Request;
-        type BusinessRequest = bus_worker::BusinessRequest;
+        type RuntimeRequest = output::runtime::Request;
+        type BusinessRequest = bus_abe::BusinessRequest;
         let reply_ok = |request_id|  self.send_message_to_gateway(Reply{request_id,response: Response::OK});
         let reply_device_doesnt_exist = |request_id|  self.send_message_to_gateway(Reply{request_id,response: Response::Error("Device doesn’t exist".to_string())});
         let transport_request = |request_id, request| self.send_message_to_audio_backend( BusinessRequest::new(request_id,request));
@@ -171,29 +172,26 @@ impl Business {
                     return
                 }
                 match self.output.get_device_name_by_index(index_device) {
-                    Some(name) => transport_request(request_id,output::runtime::Request::SetDefault(name).into()),
+                    Some(name) => transport_request(request_id,RuntimeRequest::SetDefault(name).into()),
                     None => reply_device_doesnt_exist(request_id)
                 }
             },
             Request::SetMute(index_device) =>{
                 match self.output.is_device_mute(index_device){
                     Some(is_mute) => {
-                        if is_mute {reply_ok(request_id)} else {transport_request(request_id,output::runtime::Request::SetMute(index_device).into())};
+                        if is_mute {reply_ok(request_id)} else {transport_request(request_id,RuntimeRequest::SetMute(index_device).into())};
                     },
                     None =>  reply_device_doesnt_exist(request_id),
                 };
-                self.send_message_to_audio_backend(MonitorRequest::UnSubscribeStreams);
 
             },
             Request::SetUnMute(index_device) => {
                 match self.output.is_device_mute(index_device){
                     Some(is_mute) => {
-                        if !is_mute {reply_ok(request_id)} else {transport_request(request_id,output::runtime::Request::SetUnmute(index_device).into())};
+                        if !is_mute {reply_ok(request_id)} else {transport_request(request_id,RuntimeRequest::SetUnmute(index_device).into())};
                     },
                     None =>  reply_device_doesnt_exist(request_id),
                 };
-                let playbacks = self.playbacks.keys().map(|&index| index).collect::<Vec<IndexPlaybackStream>>();
-                self.send_message_to_audio_backend(MonitorRequest::SubscribePlaybacks(playbacks));
             },
 
             Request::SetVolume(index_device,vol ) =>{
@@ -202,7 +200,7 @@ impl Business {
                     Some(device) => {
                         if let Some (is_change) = self.output.is_device_change(&device){
                             if is_change{
-                                transport_request(request_id,output::runtime::Request::SetVolume(index_device,device.volume).into())
+                                transport_request(request_id,RuntimeRequest::SetVolume(index_device,device.volume).into())
                             }else{
                                 reply_ok(request_id)
                             }
