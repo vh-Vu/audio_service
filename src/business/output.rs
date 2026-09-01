@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use libpulse_binding::volume::ChannelVolumes;
+
 use crate::business::business::Business;
 use crate::output::output::{Device,IndexDevice,NO_DEVICE};
 use crate::output::protocol::DeviceInfo;
@@ -67,25 +69,10 @@ impl OutputBus {
         self.output_devices.contains_key(&index_device)
     }
 
-    pub fn create_volume_base_on_device_index(&self, index_device: IndexDevice, vol: f32) -> Option<Device>{
-        if let Some(device) = self.output_devices.get(&index_device){
-            let base = device.base.0 as f32;
-            let len = device.volume.len() as usize;
-            let mut pa_volume = libpulse_sys::volume::pa_cvolume{
-                channels: device.volume.len(),
-                values: [0; libpulse_sys::sample::PA_CHANNELS_MAX as usize],
-            };
-            for i in 0..len{
-                pa_volume.values[i]=(base*vol) as u32;
-            }
-            Some(
-                Device{index: index_device,name: device.name.clone(), alias: device.alias.clone(), mute: device.mute, volume: pa_volume.into(),base: device.base.clone()}
-            )
-        }else{
-            None
-        }
+    pub fn get_output_device(&self, index_device: IndexDevice) -> Option<&Device>{
+        self.output_devices.get(&index_device).map(|d| d)
     }
-    
+
     pub fn get_list_outputs(&self) -> Vec<(u32,String)>{
         self.output_devices.values().map(|device| (device.index,device.name.clone())).collect()
     }
@@ -99,7 +86,7 @@ impl Default for OutputBus{
 
 
 impl Business {
-    pub fn handle_output_event(&mut self, output_event: output::runtime::Event){
+    pub fn handle_output_events(&mut self, output_event: output::runtime::Event){
         type Event = output::runtime::Event;
         match output_event{
             Event::Removed(index_device) => {
@@ -148,7 +135,7 @@ impl Business {
 
 
 
-    pub fn handle_output_request(&mut self,request_id: RequestId, request: output::protocol::Request){
+    pub fn handle_output_requests(&mut self,request_id: RequestId, request: output::protocol::Request){
         type Request = output::protocol::Request;
         type RuntimeRequest = output::runtime::Request;
         type BusinessRequest = bus_abe::BusinessRequest;
@@ -194,18 +181,27 @@ impl Business {
                 };
             },
 
-            Request::SetVolume(index_device,vol ) =>{
-                match self.output.create_volume_base_on_device_index(index_device,vol){
+            Request::SetVolume(index_device,vol ) => {
+                match self.output.get_output_device(index_device){
                     None => reply_device_doesnt_exist(request_id),
                     Some(device) => {
-                        if let Some (is_change) = self.output.is_device_change(&device){
-                            if is_change{
-                                transport_request(request_id,RuntimeRequest::SetVolume(index_device,device.volume).into())
-                            }else{
-                                reply_ok(request_id)
+                        let actually_channels = device.volume.len() as usize;
+                        let new_channels_volumne: ChannelVolumes = Business::create_volume_base_on_norm_base(vol, device.base.0, device.volume.len()).into();
+                        let new = new_channels_volumne.get();
+                        let old = device.volume.get();
+                        let mut is_change = false;
+                        for channel in 0..actually_channels{
+                            if new[channel] != old[channel]{
+                                is_change = true;
+                                break;
                             }
                         }
-                    }
+                        if is_change{
+                            transport_request(request_id,RuntimeRequest::SetVolume(index_device,device.volume).into())
+                        }else{
+                            reply_ok(request_id)
+                        }
+                    },
                 }
             },
         };
