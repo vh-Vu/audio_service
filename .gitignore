@@ -2,3 +2,5 @@
 /src/audio
 /src/gatew1ay.rs
 /src/protocol.rs
+/crates
+./Cargo.lock
