@@ -1,0 +1,4 @@
+(Apache-2.0 OR MIT) AND Unicode-3.0 (1): unicode-ident
+Apache-2.0 OR MIT (18): autocfg, base64, bitflags, cfg-if, libc, libpulse-binding, libpulse-sys, num-derive, num-traits, pkg-config, proc-macro2, quote, syn, thiserror, thiserror-impl, winapi, winapi-i686-pc-windows-gnu, winapi-x86_64-pc-windows-gnu
+MIT (1): nix
+Proprietary (1): audio_service

@@ -2,9 +2,9 @@
 name = "audio_service"
 version = "0.1.0"
 edition = "2024"
+license = "Proprietary"
 
 [dependencies]
-colored = "3"
 nix = { version = "0.27", features = ["fs"] }
 libpulse-sys = "1.23.0"
 base64 = "0.23.0"
