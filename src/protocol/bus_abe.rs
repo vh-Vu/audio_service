@@ -1,7 +1,6 @@
 
 use crate::client::client::Client;
 use crate::playback_stream::playback_stream::{IndexPlaybackStream, PlaybackStream};
-use crate::worker::worker::{self};
 use crate::business::business::{self};
 use crate::output::output::{Device, IndexDevice};
 use crate::{audio_backend::audio_backend, output, playback_stream};
@@ -12,12 +11,6 @@ pub enum InitRequest{
     GetDefaultOutputDevice,
     GetPlaybackStreamList,
     GetClientsUsingOutputList,
-}
-
-impl From<InitRequest> for worker::MailBox  {
-    fn from(req: InitRequest) -> Self {
-        worker::MailBox::InitRequest(req)
-    }
 }
 
 impl From<InitRequest> for audio_backend::MailBox  {
@@ -74,12 +67,6 @@ pub enum Request {
     Playback(playback_stream::runtime::Request),
 }
 
-
-impl From<BusinessRequest> for worker::MailBox{
-    fn from(req: BusinessRequest) -> Self {
-        worker::MailBox::Business(req)
-    }
-}
 
 impl From<BusinessRequest> for audio_backend::MailBox{
     fn from(req: BusinessRequest) -> Self {
