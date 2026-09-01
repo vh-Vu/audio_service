@@ -1,4 +1,4 @@
-use crate::{audio_backend::audio_backend::audio_backend::AudioBackend, protocol::bus_worker::{BusinessRequest, Request}};
+use crate::{audio_backend::audio_backend::audio_backend::AudioBackend, protocol::bus_abe::{BusinessRequest, Request}};
 use crate::RequestId;
 use crate::output;
 use crate::playback_stream;
@@ -15,7 +15,7 @@ impl AudioBackend{
 
     fn handle_output_request(&mut self, req_id: RequestId, req: output::runtime::Request){
         type Request = output::runtime::Request;
-        type Reply = crate::protocol::bus_worker::Reply;
+        type Reply = crate::protocol::bus_abe::Reply;
 
         let sender = self.business.clone();
         let ctx = self.context.clone();
@@ -49,7 +49,7 @@ impl AudioBackend{
         let sender = self.business.clone();
         let ctx = self.context.clone();
         type Request = playback_stream::runtime::Request;
-        type Reply = crate::protocol::bus_worker::Reply;
+        type Reply = crate::protocol::bus_abe::Reply;
         match req {
             Request::MovePlayback(index_playback,index_device) => self.worker.move_playback(ctx, index_playback, index_device, move |res| {
                     let _ = sender.send(Reply::new(req_id,res).into());

@@ -3,9 +3,8 @@ mod init;
 mod event;
 mod request;
 mod monitor; 
-use crate::protocol::bus_worker::*;
-use crate::protocol::watcher_worker::*;
-
+use crate::protocol::bus_abe::*;
+use super::internal_ipc::Event;
 
 pub enum MailBox{
     InitRequest(InitRequest),
@@ -13,10 +12,3 @@ pub enum MailBox{
     Business(BusinessRequest),
     Monitor(MonitorRequest)
 }
-
-
-// pub fn send_message_to_business<T>(sender: Sender<business::MailBox>, message: T)
-// where T: Into<business::MailBox>
-// {
-//     let _ = sender.send(message.into());
-// }

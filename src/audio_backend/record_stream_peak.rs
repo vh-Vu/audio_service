@@ -10,13 +10,26 @@ pub struct StreamPeak{
     keep_stream_alive: HashMap<u32,Rc<RefCell<Stream>>>,
 }
 
+const BUFFER: BufferAttr = BufferAttr {
+    maxlength: 128,
+    tlength: u32::MAX,
+    prebuf: u32::MAX,
+    minreq: u32::MAX,
+    fragsize: 4, 
+};
+const SPEC: Spec = Spec {
+    format: Format::F32le,
+    rate: 8,
+    channels: 1,
+};
+
 impl StreamPeak{
     pub fn new() -> Self{
         Self{ keep_stream_alive: HashMap::new()}
     }
 
     pub fn unsubscribe_all_streams(&mut self){
-        for (id,stream) in self.keep_stream_alive.drain(){
+        for (_,stream) in self.keep_stream_alive.drain(){
             stream.borrow_mut().set_read_callback(None);
             let _ = stream.borrow_mut().disconnect();
         }
@@ -29,15 +42,11 @@ impl StreamPeak{
     }
 
     pub fn subscribe_a_playback(&mut self,context: Rc<RefCell<Context>>, index_playback: IndexPlaybackStream, sender: Sender<business::MailBox>){
-        let spec = Spec {
-            format: Format::F32le,
-            rate: 8,
-            channels: 1,
-        };
-        let stream = Stream::new(&mut context.borrow_mut(), format!("stream playback_id {}",index_playback).as_str(), &spec, None).expect("Failed to create stream");
+        let stream = Stream::new(&mut context.borrow_mut(), format!("stream playback_id {}",index_playback).as_str(), &SPEC, None).expect("Failed to create stream");
         let stream = Rc::new(RefCell::new(stream));
         let _ = stream.borrow_mut().set_monitor_stream(index_playback);
         let s = stream.clone();
+
         stream.borrow_mut().set_read_callback(Some(Box::new(move |_| {
             let mut st = s.borrow_mut();
             match st.peek(){
@@ -61,16 +70,9 @@ impl StreamPeak{
             }
         })));
 
-        let attr = BufferAttr {
-            maxlength: u32::MAX,
-            tlength: u32::MAX,
-            prebuf: u32::MAX,
-            minreq: u32::MAX,
-            fragsize: 4, 
-        };
         stream.borrow_mut().connect_record(
             None,
-            Some(&attr),                         
+            Some(&BUFFER),                         
             libpulse_binding::stream::FlagSet::PEAK_DETECT | libpulse_binding::stream::FlagSet::ADJUST_LATENCY,
         ).expect("Failed to connect record");
         self.keep_stream_alive.insert(index_playback,stream);
@@ -87,15 +89,11 @@ impl StreamPeak{
 
 
     pub fn subscribe_an_output(&mut self,context: Rc<RefCell<Context>>, index_device: IndexDevice, name: &str, sender: Sender<business::MailBox>){
-        let spec = Spec {
-            format: Format::F32le,
-            rate: 8,
-            channels: 1,
-        };
-        let stream = Stream::new(&mut context.borrow_mut(), format!("stream output {}",index_device).as_str(), &spec, None).expect("Failed to create stream");
+
+        let stream = Stream::new(&mut context.borrow_mut(), format!("stream output {}",index_device).as_str(), &SPEC, None).expect("Failed to create stream");
         let stream = Rc::new(RefCell::new(stream));
-        // let _ = stream.borrow_mut().set_monitor_stream(index_playback);
         let s = stream.clone();
+        
         stream.borrow_mut().set_read_callback(Some(Box::new(move |_| {
             let mut st = s.borrow_mut();
             match st.peek(){
@@ -118,17 +116,11 @@ impl StreamPeak{
             }
         })));
 
-        let attr = BufferAttr {
-            maxlength: u32::MAX,
-            tlength: u32::MAX,
-            prebuf: u32::MAX,
-            minreq: u32::MAX,
-            fragsize: 4, 
-        };
+
         let monitor = format!("{}.monitor", name);
         stream.borrow_mut().connect_record(
             Some(&monitor),
-            Some(&attr),                         
+            Some(&BUFFER),                         
             libpulse_binding::stream::FlagSet::PEAK_DETECT | libpulse_binding::stream::FlagSet::ADJUST_LATENCY,
         ).expect("Failed to connect record");
         self.keep_stream_alive.insert(index_device,stream);

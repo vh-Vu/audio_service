@@ -5,7 +5,7 @@ use nix::unistd::write;
 
 use crate::{business::business};
 use crate::{client, output, playback_stream};
-use crate::protocol::watcher_worker::*;
+use super::internal_ipc::*;
 use super::audio_backend;
 
 
@@ -20,7 +20,7 @@ pub fn register(context: &mut Context,bus_sender: Sender<business::MailBox>, wk_
                     if let Some(op) = operation{
                         match op {
                             Operation::Removed => {
-                                let _ = bus_sender.send(output::runtime::Event::REMOVED(index).into());
+                                let _ = bus_sender.send(output::runtime::Event::Removed(index).into());
                             },
                             Operation::New =>  send_message_to_worker(wk_sender,write_pipe,OutputEvent::Added(index)),
                             Operation::Changed => send_message_to_worker(wk_sender, write_pipe, OutputEvent::Changed(index)),
