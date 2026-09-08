@@ -42,6 +42,30 @@ impl PlaybackStreamInfo {
     }   
 }
 
+#[cfg(test)]
+mod tests2 {
+    use super::*;
+
+    #[test]
+    fn playback_convert(){
+        let pb = PlaybackStream{
+            index: 114,
+            sink: 411,
+            client: 444,
+            mute: false,
+            name: "Dư niên".to_string(),
+            volume: (libpulse_sys::volume::pa_cvolume{
+            channels: 12,
+            values: [0; libpulse_sys::sample::PA_CHANNELS_MAX as usize]}).into(),
+        };
+        let pbif = PlaybackStreamInfo::from(&pb,"mpv".to_string());
+        assert_eq!(pbif.index, 114);
+        assert_eq!(pbif.device_index, 411);
+        assert_eq!(&pbif.app_name, "mpv");
+        assert_eq!(&pbif.name, "Dư niên");
+    }
+}
+
 #[derive(Debug)]
 pub enum Event{
     Added(PlaybackStreamInfo),

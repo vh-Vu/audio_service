@@ -6,6 +6,7 @@ use crate::output::output::{Device, IndexDevice};
 use crate::{audio_backend::audio_backend, output, playback_stream};
 use crate::RequestId;
 
+#[derive(Debug)]
 pub enum InitRequest{
     GetOutputDevicesList,
     GetDefaultOutputDevice,
@@ -19,7 +20,7 @@ impl From<InitRequest> for audio_backend::MailBox  {
     }
 }
 
-
+#[derive(Debug)]
 pub enum InitResponse{
     DefaultOutputName(String),
     ListOutputDevices(Vec<Device>),
@@ -52,6 +53,7 @@ impl From<Reply> for business::MailBox{
 }
 
 
+#[derive(Debug)]
 pub struct BusinessRequest{
     pub request_id: RequestId,
     pub request: Request,
@@ -62,6 +64,7 @@ impl BusinessRequest{
         Self { request_id, request }
     }
 }
+#[derive(Debug)]
 pub enum Request {
     Output(output::runtime::Request),
     Playback(playback_stream::runtime::Request),
@@ -74,6 +77,7 @@ impl From<BusinessRequest> for audio_backend::MailBox{
     }
 }
 
+#[derive(Debug)]
 pub enum MonitorRequest{
     SubscribeOutputs(Vec<(IndexDevice,String)>),
     SubscribePlaybacks(Vec<IndexPlaybackStream>),

@@ -12,3 +12,11 @@ thiserror = "1.0"
 libpulse-binding = { path = "./crates/libpulse-binding" }
 [patch.crates-io]
 libpulse-binding = { path = "./crates/libpulse-binding" }
+
+
+[profile.release]
+opt-level = 3       
+lto = true             
+codegen-units = 1    
+panic = "abort"       
+strip = true           

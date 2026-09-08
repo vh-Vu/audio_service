@@ -4,11 +4,13 @@ use crate::{business::business};
 
 pub type IndexClient = u32;
 
+#[derive(Debug)]
 pub enum Event{
     Remove(IndexClient),
     Added(Vec<Client>),
 }
 
+#[derive(Debug)]
 pub struct Client{
     pub index: IndexClient,
     pub name: String,

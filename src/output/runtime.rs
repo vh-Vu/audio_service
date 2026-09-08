@@ -2,6 +2,7 @@ use libpulse_binding::volume::ChannelVolumes;
 
 use super::output::{IndexDevice,Device};
 use crate::protocol::bus_abe;
+#[derive(Debug)]
 pub enum Event{
     Removed(IndexDevice),
     OutputChanged(Device),
@@ -10,6 +11,7 @@ pub enum Event{
 }
 
 
+#[derive(Debug)]
 pub enum Request{
     SetDefault(String),
     SetMute(IndexDevice),

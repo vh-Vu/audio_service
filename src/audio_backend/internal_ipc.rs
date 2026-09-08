@@ -2,6 +2,7 @@ use crate::client::client::IndexClient;
 use crate::playback_stream::playback_stream::IndexPlaybackStream;
 use crate::audio_backend::audio_backend;
 use crate::output::output::IndexDevice;
+#[derive(Debug)]
 pub enum OutputEvent {
     Changed(IndexDevice),
     Added(IndexDevice),
@@ -9,7 +10,7 @@ pub enum OutputEvent {
 }
 
 
-
+#[derive(Debug)]
 pub enum Event{
     Output(OutputEvent),
     ClientAdded(IndexClient),
