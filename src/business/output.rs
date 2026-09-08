@@ -100,10 +100,20 @@ impl Business {
                 match self.output.is_default_device_change(name.as_bytes()){
                     Some(is_change) => {
                         if is_change {
-                            self.output.set_default_output_device(name);
+                            let old_default_index = self.output.get_default_device_index();
+                            let old_name = self.output.default_output_device.clone();
+
+                            self.output.set_default_output_device(name.clone());
                             self.output.sync_default_device();
                             let index_device = self.output.get_default_device_index();
                             self.send_message_to_gateway(output::protocol::Event::DefaultChanged(index_device));
+                            
+                            if self.subscribe_stream{
+                                self.send_message_to_audio_backend(MonitorRequest::UnSubscribeStream(old_default_index));
+                                self.send_message_to_audio_backend(MonitorRequest::UnSubscribeStream(index_device));
+                                self.send_message_to_audio_backend(MonitorRequest::SubscribeOutput((index_device,name)));
+                                self.send_message_to_audio_backend(MonitorRequest::SubscribeOutput((old_default_index,old_name)));
+                            }
                         }
                     },
                     None => {
@@ -113,7 +123,8 @@ impl Business {
             },
             Event::Added(device) |  Event::OutputChanged(device)=> {
                 match self.output.is_device_change(&device){
-                    Some(is_change) => {
+
+                    Some(is_change) => {                        
                         if is_change{
                             let device_info =  output::protocol::DeviceInfo::from(&device);
                             self.output.add_device(device);
@@ -126,7 +137,9 @@ impl Business {
                         let device_info =  output::protocol::DeviceInfo::from(&device);
                         self.output.add_device(device);
                         self.send_message_to_gateway(output::protocol::Event::Added(device_info));
-                        self.send_message_to_audio_backend(MonitorRequest::SubscribeOutput((index_device,name)));
+                        if self.subscribe_stream{
+                            self.send_message_to_audio_backend(MonitorRequest::SubscribeOutput((index_device,name)));
+                        }
                     }
                 }
             }
@@ -197,7 +210,7 @@ impl Business {
                             }
                         }
                         if is_change{
-                            transport_request(request_id,RuntimeRequest::SetVolume(index_device,device.volume).into())
+                            transport_request(request_id,RuntimeRequest::SetVolume(index_device,new_channels_volumne).into())
                         }else{
                             reply_ok(request_id)
                         }
